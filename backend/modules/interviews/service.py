@@ -1,0 +1,88 @@
+"""Interview use cases; HTTP routes only validate and serialize."""
+from copy import deepcopy
+import hashlib
+from .requests import InterviewRequests
+from .ports import InterviewRepository, ModelSelector, PreferenceWriter, ProblemCatalog
+from backend.modules.models.ports import ModelProvider
+from backend.modules.interviews.domain import create_session, mutate_session
+from backend.modules.interviews.jobs import JobService, view
+from backend.modules.models.domain import LEGACY_MODEL
+from backend.modules.interviews.domain.validation import DomainError, js_stringify, utf16_len
+
+
+def evaluation_fits(session, now, requests: InterviewRequests):
+    future = deepcopy(session)
+    revision = future["revisions"][-1]["id"]
+    future.update(status="EVALUATING", frozenRevision=revision, job={"id": "size-check", "kind": "evaluation", "status": "queued", "createdAt": now, "leaseUntil": 0, "attempt": 0, "revision": revision, "phase": future["phase"]})
+    try:
+        if utf16_len(js_stringify(requests.build(future))) > 160_000:
+            raise ValueError("Evaluation reserve")
+    except Exception:
+        raise DomainError(413, "면접 기록이 평가 가능한 크기를 초과했습니다. 설계 메모를 줄여 주세요.") from None
+
+
+class InterviewService:
+    def __init__(self, store: InterviewRepository, provider: ModelProvider, models: ModelSelector, auth: PreferenceWriter, clock, problems: ProblemCatalog, requests: InterviewRequests):
+        self.store, self.provider, self.models, self.auth, self.clock = store, provider, models, auth, clock
+        self.problems, self.requests = problems, requests
+        self.jobs = JobService(store, provider, requests)
+
+    def list(self, user):
+        return self.store.list_sessions(user["id"])
+
+    def present(self, session):
+        result = view(session)
+        result["problem"] = self.problems.get_problem(session["problemId"], session["problemVersion"])
+        return result
+
+    async def get(self, id, user):
+        return await self.jobs.advance_job(self.find(id, user))
+
+    def find(self, id, user):
+        session = self.store.find_session(id, user["id"])
+        if session is None:
+            raise DomainError(404, "면접 기록을 찾을 수 없습니다.")
+        return session
+
+    async def create(self, user, data):
+        id = hashlib.sha256(f"{user['id']}:{data['requestId']}".encode()).hexdigest()[:32]
+        existing = self.store.find_session(id, user["id"])
+        if existing:
+            chosen = existing.get("model") or LEGACY_MODEL
+            if existing["problemId"] != data["problemId"] or "model" in data and any(data["model"][k] != chosen[k] for k in ("provider", "id")):
+                raise DomainError(409, "같은 요청 ID의 문제나 모델을 변경할 수 없습니다.")
+            return existing, False
+        problem = self.problems.require_problem(data["problemId"])
+        selection = await self.models.select(user, data.get("model"))
+        session = create_session(id, user["id"], problem, self.clock(), model=selection)
+        inserted = self.store.insert_session(session)
+        stored = self.store.find_session(id, user["id"])
+        if stored is None:
+            raise DomainError(429, "오늘의 면접 시작 한도 10회에 도달했습니다. UTC 자정에 초기화됩니다.")
+        if stored["problemId"] != data["problemId"] or any((stored.get("model") or LEGACY_MODEL)[k] != selection[k] for k in ("provider", "id")):
+            raise DomainError(409, "같은 요청 ID의 문제나 모델을 변경할 수 없습니다.")
+        self.auth.set_preference(user["id"], {key: selection[key] for key in ("provider", "id")})
+        return stored, inserted
+
+    async def update(self, id, user, mutation):
+        previous = self.find(id, user)
+        if mutation["action"] in ("answer", "phase", "finish", "retry"):
+            await self.models.select(user, previous.get("model") or LEGACY_MODEL)
+        timestamp = self.clock()
+        next_session = mutate_session(previous, mutation, timestamp)
+        if next_session["version"] != previous["version"]:
+            evaluation_fits(next_session, timestamp, self.requests)
+            if not self.store.compare_and_swap(previous, next_session):
+                raise DomainError(409, "다른 요청이 먼저 저장되었습니다. 최신 기록을 불러와 주세요.")
+        return await self.jobs.advance_job(next_session)
+
+    async def remove(self, id, user):
+        session = self.find(id, user)
+        self.store.remove_session(id, user["id"])
+        response_id = (session.get("job") or {}).get("responseId")
+        if response_id:
+            for cleanup in (self.provider.cancel_response, self.provider.delete_response):
+                try:
+                    await cleanup(response_id)
+                except Exception:
+                    pass

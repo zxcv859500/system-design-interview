@@ -1,0 +1,10 @@
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import path from 'node:path';
+const built=JSON.parse(readFileSync('dist/server/wrangler.json','utf8'));
+if(!built.d1_databases?.length)throw new Error('Build the D1-enabled app before running db:local.');
+mkdirSync('work',{recursive:true});
+const config={name:'seolgye-local-migrations',compatibility_date:'2026-05-15',d1_databases:built.d1_databases.map(db=>({...db,migrations_dir:path.resolve('legacy/cloud/drizzle')}))};
+writeFileSync('work/local-d1.json',JSON.stringify(config));
+const result=spawnSync(process.execPath,['--import','./scripts/sites-env.mjs','./node_modules/wrangler/bin/wrangler.js','d1','migrations','apply','DB','--local','--config','work/local-d1.json','--persist-to','.wrangler/state'],{stdio:'inherit',env:{...process.env,CI:'true'}});
+process.exit(result.status??1);

@@ -1,0 +1,142 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, Clock3, FileCode2, FileText, Flag, LoaderCircle, MessageSquare, Network, Pause, RotateCcw, Save, Send, ShieldCheck } from 'lucide-react';
+import { PHASES, emptyWorkspace, type Mutation, type SessionView, type Workspace } from '@/lib/types';
+import { randomBrowserId } from '@/lib/browser-id';
+import DiagramEditor from './diagram-editor';
+import InterviewReport from './report';
+import { PlanUsageRecovery } from './plan-connection';
+import { modelLabel } from './server-models';
+import { ApiError, AuthNotice, Loading, Shell, api, clockText, statusLabels } from './shared';
+import { ProblemCatalogStatus, useProblemCatalog, useSessionProblem } from './problem-catalog';
+import { useServerAuth } from './server-auth';
+
+type WorkspaceTab = 'diagram'|'notes'|'api'|'data';
+type PendingRequest = { mutation:Mutation; edit:number };
+const tabs:{id:WorkspaceTab;label:string;icon:typeof Network}[]=[{id:'diagram',label:'아키텍처',icon:Network},{id:'notes',label:'메모',icon:FileText},{id:'api',label:'API',icon:FileCode2},{id:'data',label:'데이터',icon:FileText}];
+
+export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnly?:boolean}) {
+  const [session,setSession]=useState<SessionView|null>(null);
+  const problem=useSessionProblem(session);
+  const {state:catalogState}=useProblemCatalog();
+  const {state:authState}=useServerAuth();
+  const authenticated=authState.kind==='hosted' || authState.kind==='ready' && !!authState.session.user;
+  const latest=useRef<SessionView|null>(null);
+  const [document,setDocument]=useState<Workspace>(emptyWorkspace);
+  const documentRef=useRef<Workspace>(emptyWorkspace());
+  const initialized=useRef(false);
+  const editCount=useRef(0), savedEdit=useRef(0);
+  const [dirty,setDirty]=useState(false);
+  const [tab,setTab]=useState<WorkspaceTab>('diagram');
+  const [draft,setDraft]=useState('');
+  const draftRef=useRef('');
+  const [busy,setBusy]=useState<Mutation['action']|null>(null);
+  const inFlight=useRef(false);
+  const [error,setError]=useState('');
+  const [auth,setAuth]=useState(false);
+  const [missing,setMissing]=useState(false);
+  const [pollError,setPollError]=useState(false);
+  const [uncertain,setUncertain]=useState<PendingRequest|null>(null);
+  const [confirmFinish,setConfirmFinish]=useState(false);
+  const [now,setNow]=useState(()=>Date.now());
+  const [serverOffset,setServerOffset]=useState(0);
+  const chatEnd=useRef<HTMLDivElement>(null);
+
+  const accept=useCallback((incoming:SessionView,committed?:PendingRequest)=>{
+    if(committed?.mutation.document) savedEdit.current=Math.max(savedEdit.current,committed.edit);
+    if(!latest.current || incoming.version>=latest.current.version) {
+      latest.current=incoming;
+      setServerOffset(incoming.serverNow-Date.now());
+      setSession(incoming);
+    }
+    if(!initialized.current || editCount.current===savedEdit.current) {
+      const newest=latest.current || incoming;
+      const nextDocument=newest.revisions.at(-1)?.document || emptyWorkspace();
+      documentRef.current=nextDocument; setDocument(nextDocument); initialized.current=true;
+    }
+    setDirty(editCount.current!==savedEdit.current);
+    setPollError(false); setAuth(false);
+  },[]);
+  const load=useCallback(async(quiet=false)=>{
+    try { accept(await api<SessionView>(`/api/interviews/${id}`)); if(!quiet) setError(''); }
+    catch(e) {
+      if(e instanceof ApiError && e.status===401) setAuth(true);
+      else if(e instanceof ApiError && e.status===404) setMissing(true);
+      else if(quiet) setPollError(true);
+      else setError('면접을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    }
+  },[id,accept]);
+  useEffect(()=>{if(authenticated) void Promise.resolve().then(()=>load());},[load,authenticated]);
+  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
+  const generating=session?.job?.status==='queued'||session?.job?.status==='running';
+  useEffect(()=>{
+    if(!generating && session?.status!=='FINISHING' && session?.status!=='EVALUATING') return;
+    let stopped=false, timer:ReturnType<typeof setTimeout>;
+    const poll=async()=>{await load(true); if(!stopped) timer=setTimeout(poll,2000);};
+    timer=setTimeout(poll,2000);
+    return()=>{stopped=true;clearTimeout(timer);};
+  },[generating,session?.status,load]);
+  useEffect(()=>{chatEnd.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[session?.turns.length,generating]);
+  useEffect(()=>{
+    if(!dirty && !draft) return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();};
+    window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
+  },[dirty,draft]);
+
+  function changeDocument(next:Workspace) {documentRef.current=next;editCount.current++;setDocument(next);setDirty(true);}
+  async function send(request:PendingRequest) {
+    if(inFlight.current) return;
+    inFlight.current=true;setBusy(request.mutation.action);setError('');
+    try {
+      const result=await api<SessionView>(`/api/interviews/${id}`,{method:'POST',body:JSON.stringify(request.mutation)});
+      accept(result,request);setUncertain(null);setConfirmFinish(false);
+      if((request.mutation.action==='answer' && draftRef.current.trim()===request.mutation.text) || request.mutation.action==='finish') {setDraft('');draftRef.current='';}
+    } catch(e) {
+      if(e instanceof ApiError && e.status===401) {setAuth(true);setUncertain(request);}
+      else if(e instanceof ApiError && e.status===409) {setUncertain(null);await load(true);setError(`${e.message} 작성 중인 내용은 그대로 유지했습니다.`);}
+      else if(!(e instanceof ApiError) || e.status>=500) {setUncertain(request);setError('요청 결과를 확인하지 못했습니다. 작성한 내용은 유지됩니다. 같은 요청을 다시 확인해 주세요.');}
+      else {setUncertain(null);setError(e.message);await load(true);}
+    } finally {inFlight.current=false;setBusy(null);}
+  }
+  function mutate(action:Mutation['action']) {
+    if(!latest.current || uncertain || inFlight.current) return;
+    const mutation:Mutation={requestId:randomBrowserId(),version:latest.current.version,action};
+    if(action!=='retry') mutation.document=structuredClone(documentRef.current);
+    if(action==='answer') {if(!draftRef.current.trim()) return;mutation.text=draftRef.current.trim();}
+    void send({mutation,edit:editCount.current});
+  }
+
+  if(auth) return <Shell><AuthNotice />{dirty && <p className="muted">현재 화면의 작성 내용은 유지되어 있습니다.</p>}</Shell>;
+  if(missing) return <Shell><div className="empty-state"><h1>이 면접을 찾을 수 없습니다.</h1><p>삭제되었거나 접근할 수 없는 기록입니다.</p><a className="button button-primary" href="/history">내 기록으로 돌아가기</a></div></Shell>;
+  if(!session) return <Shell>{error ? <div className="empty-state"><CircleAlert size={28} /><p role="alert">{error}</p><button className="button" onClick={()=>load()}><RotateCcw size={16} /> 다시 시도</button></div> : <Loading text="면접 공간을 준비하고 있습니다" />}</Shell>;
+  if(session.status==='COMPLETED' && session.report) return <Shell><InterviewReport session={session} /></Shell>;
+
+  const elapsed=session.elapsedMs+(session.activeSince===null ? 0 : Math.max(0,now+serverOffset-session.activeSince));
+  const remaining=Math.max(0,(problem?.duration_minutes || 60)*60*1000-elapsed);
+  const active=session.status==='ACTIVE';
+  const frozen=!active || busy==='finish';
+  const failed=session.job?.status==='failed' || session.status==='EVALUATION_FAILED';
+  const canAnswer=active && !generating && !busy && !uncertain && !failed && remaining>0;
+  const waitingForReport=!active;
+  const lastQuestion=[...session.turns].reverse().find(t=>t.role==='assistant');
+  return <Shell wide dirty={dirty || !!draft}><div className="room-topline"><a className="back-link" href="/history" onClick={event=>{if((dirty||draft) && !window.confirm('저장하지 않은 내용이 있습니다. 기록 화면으로 이동할까요?')) event.preventDefault();}}><ArrowLeft size={15} /> 내 면접</a><span className="session-state">{statusLabels[session.status]}</span><span className="room-id">{problem?.title || '시스템 디자인 면접'}</span></div>
+    <div className="room-heading"><div><h1>{problem?.title || '시스템 디자인 면접'}</h1><p>그림으로 구조를 정리하고, 대화로 선택의 이유를 설명하세요.</p><p className="interview-model-label">면접 모델 · {modelLabel(session.model)}</p></div><div className={`interview-clock ${remaining<300000 ? 'time-low' : ''}`}><div><Clock3 size={18} /><strong>{clockText(remaining)}</strong></div><span>{session.activeSince===null ? <><Pause size={11} /> {generating ? '응답 준비 중 · 시간 일시정지' : '시간 일시정지'}</> : '남은 면접 시간'}</span></div></div>
+    <ol className="interview-phases" aria-label="면접 진행 단계">{PHASES.map((phase,index)=><li key={phase} className={index===session.phase ? 'current' : index<session.phase ? 'done' : ''}><span>{index<session.phase ? <Check size={13} /> : String(index+1).padStart(2,'0')}</span><span>{phase}</span>{index===session.phase && <small>현재 단계</small>}</li>)}</ol>
+    {error && <div className="notice error-notice" role="alert"><CircleAlert size={18} /><span>{error}</span>{uncertain && <button className="button button-small" disabled={!!busy} onClick={()=>send(uncertain)}><RotateCcw size={14} /> 같은 요청 다시 확인</button>}</div>}
+    {pollError && <div className="notice" role="status"><CircleAlert size={17} /><span>연결을 다시 확인하고 있습니다. 마지막으로 받은 대화와 작성 내용은 유지됩니다.</span><button className="button button-small" onClick={()=>load(true)}>지금 확인</button></div>}
+    {failed && <div className="notice error-notice" role="alert"><CircleAlert size={18} /><div><strong>{session.job?.kind==='evaluation' || !active ? '피드백 작성을 완료하지 못했습니다.' : '면접관의 응답을 완료하지 못했습니다.'}</strong><p>{session.job?.error || '대화와 설계는 보관되어 있습니다. 다시 시도해 이어갈 수 있습니다.'}</p><PlanUsageRecovery error={session.job?.error} provider={session.model?.provider} /></div><button className="button button-small" disabled={!!busy || !!uncertain} onClick={()=>mutate('retry')}><RotateCcw size={15} /> 다시 시도</button></div>}
+    {waitingForReport ? <section className="evaluation-state"><span className="evaluation-icon">{failed ? <CircleAlert size={32} /> : <LoaderCircle size={32} className="spin" />}</span><div className="eyebrow">REFLECT ON YOUR DESIGN</div><h2>{failed ? '설계 기록은 안전하게 보관되어 있어요.' : session.status==='FINISHING' ? '마지막 대화를 정리하고 있어요.' : '선택의 이유를 하나씩 돌아보고 있어요.'}</h2><p>{failed ? '위의 다시 시도 버튼으로 피드백 작성을 이어가세요.' : '실제 답변과 당시 설계를 검토해 근거가 있는 피드백을 작성합니다.'}</p><div className="evaluation-check"><ShieldCheck size={17} /> 면접 종료 시 저장된 설계를 기준으로 평가합니다.</div><a href="/history" className="button">내 기록에서 나중에 확인 <ArrowRight size={16} /></a></section> : <>
+      {reportOnly && <div className="notice"><FileText size={17} /><span>아직 진행 중인 면접입니다. 면접을 종료하면 이 주소에서 피드백을 볼 수 있습니다.</span></div>}
+      {remaining===0 && <div className="notice"><Flag size={18} /><span>60분이 지났습니다. 현재 설계를 저장하고 면접을 종료해 피드백을 받아보세요.</span></div>}
+      <div className="interview-workspace">
+        <aside className="requirements-pane"><div className="pane-heading"><h2>문제와 요구사항</h2><span>REFERENCE</span></div><p className="prompt-text">{problem?.prompt}</p>{!problem && <><ProblemCatalogStatus />{catalogState.kind==='ready' && <p className="muted">이 면접의 문제 원문을 확인할 수 없습니다. 저장된 대화와 설계는 그대로 유지됩니다.</p>}</>}<details open className="scope-details"><summary>문제 범위 <ChevronDown size={14} /></summary><ul>{problem?.scope.map(s=><li key={s}>{s}</li>)}</ul></details><details className="scope-details"><summary>설계에 담을 내용 <ChevronDown size={14} /></summary><ul>{problem?.deliverables.map(s=><li key={s}>{s}</li>)}</ul></details><div className="room-guidance"><MessageSquare size={16} /><p>불명확한 조건은 면접관에게 질문하세요. 질문도 설계의 일부입니다.</p></div></aside>
+        <section className="workspace-pane"><div className="pane-heading"><h2>내 설계</h2><div className="save-controls"><span className={dirty ? 'save-dirty' : 'save-clean'} aria-live="polite">{busy==='save' ? '저장 중…' : dirty ? '저장하지 않은 변경' : <><Check size={12} /> 저장됨</>}</span><button className="button button-small" disabled={!dirty || !!busy || !!uncertain || frozen} onClick={()=>mutate('save')}><Save size={14} /> 저장</button></div></div><div className="workspace-tabs" role="tablist" aria-label="설계 편집 영역">{tabs.map(t=><button id={`workspace-tab-${t.id}`} key={t.id} role="tab" aria-selected={tab===t.id} aria-controls="workspace-panel" className={tab===t.id ? 'active' : ''} onClick={()=>setTab(t.id)}><t.icon size={14} />{t.label}</button>)}</div><div id="workspace-panel" role="tabpanel" aria-labelledby={`workspace-tab-${tab}`} className="workspace-tab-content">{tab==='diagram' ? <DiagramEditor document={document} onChange={changeDocument} readOnly={frozen} /> : <div className="document-editor"><label htmlFor="workspace-text">{{notes:'가정, 요구사항, 선택의 이유',api:'요청과 응답, 오류 처리',data:'필드, 키, 관계와 불변식'}[tab]}</label><textarea id="workspace-text" spellCheck={false} disabled={frozen} maxLength={12000} value={document[tab]} onChange={e=>changeDocument({...document,[tab]:e.target.value})} placeholder={{notes:'확인한 요구사항과 설계 가정을 자유롭게 정리하세요.\n\n예: 생성보다 조회가 많은 서비스이므로…',api:'POST /v1/…\n\n요청:\n응답:\n오류와 중복 요청 처리:',data:'데이터 모델\n\n주요 필드:\n기본 키와 인덱스:\n정합성 규칙:'}[tab]} /><p>답변을 보내거나 면접을 종료할 때 현재 설계도 함께 저장됩니다.</p></div>}</div></section>
+        <section className="conversation-pane"><div className="pane-heading"><h2>면접 대화</h2><span className="conversation-live"><span className="status-dot" /> AI 면접관</span></div>{session.context && session.context.compactions>0 && !session.job?.compacting && <div className="room-guidance" role="status" style={{fontSize:'0.875rem'}}><p>이전 대화 {session.context.summarizedTurns}개를 요약해 이어가고 있어요.<br />원문은 보관하며 최종 평가에 그대로 사용합니다.</p></div>}<div className="conversation-messages" aria-live="polite" aria-relevant="additions text">{session.turns.map((turn,index)=><article className={`chat-message chat-${turn.role}`} key={turn.id}><div className="chat-message-label">{turn.role==='assistant' ? <><span className="interviewer-avatar"><Network size={13} /></span> 면접관</> : '나'}{index===0 && <small>면접 안내</small>}</div><p>{turn.text}</p></article>)}{generating && !session.job?.compacting && session.job?.partial && <article className="chat-message chat-assistant"><div className="chat-message-label">면접관 · 작성 중</div><p>{session.job.partial}</p></article>}{generating && <div className="thinking" role="status"><span className="thinking-dots"><i /><i /><i /></span><span>{session.job?.compacting ? '지난 대화를 정리하며 다음 질문을 준비하고 있어요.' : '답변과 설계를 살펴보고 있어요.'}</span></div>}<div ref={chatEnd} /></div><form className="chat-composer" onSubmit={event=>{event.preventDefault();if(canAnswer) mutate('answer');}}><label className="sr-only" htmlFor="answer-draft">면접관에게 답변 또는 질문</label><textarea id="answer-draft" rows={4} maxLength={8000} disabled={!active || frozen} value={draft} placeholder={generating ? '다음 생각을 메모해 두세요. 응답 후 전송할 수 있어요.' : '설명하거나, 필요한 조건을 질문하세요…'} onChange={e=>{setDraft(e.target.value);draftRef.current=e.target.value;}} onKeyDown={event=>{if(event.key==='Enter' && (event.metaKey||event.ctrlKey) && !event.nativeEvent.isComposing && canAnswer) {event.preventDefault();mutate('answer');}}} /><div><span>⌘ / Ctrl + Enter로 전송</span><button className="button button-primary button-small" type="submit" disabled={!canAnswer || !draft.trim()}>{busy==='answer' ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />} 보내기</button></div></form></section>
+      </div>
+      <div className="room-bottom"><span><ShieldCheck size={15} /> 대화와 설계는 나의 면접 기록에 보관됩니다.</span><div>{session.phase<PHASES.length-1 && <button className="button" disabled={!canAnswer} onClick={()=>mutate('phase')}>다음 단계로 <ArrowRight size={15} /></button>}<button className="button button-dark" disabled={!!busy || !!uncertain || !active} onClick={()=>setConfirmFinish(true)}><Flag size={16} /> 면접 종료</button></div></div>
+      {confirmFinish && <section className="finish-confirm" role="region" aria-label="면접 종료 확인"><div><h2>여기까지의 설계로 면접을 마칠까요?</h2><p>현재 설계를 저장하고 피드백을 작성합니다. 종료한 면접에는 새 답변을 추가할 수 없습니다.{draft.trim() && ' 아직 보내지 않은 답변은 평가에 포함되지 않습니다.'}{generating && ' 준비 중인 면접관 응답을 정리한 뒤 평가합니다.'}</p></div><div><button className="button" onClick={()=>setConfirmFinish(false)} disabled={!!busy}>계속 연습하기</button><button className="button button-primary" disabled={!!busy || !!uncertain} onClick={()=>mutate('finish')}>{busy==='finish' ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />} 저장하고 종료</button></div></section>}
+      {lastQuestion && <p className="room-footnote">정답을 맞히기보다, 판단의 근거를 설명하는 연습입니다.</p>}
+    </>}
+  </Shell>;
+}

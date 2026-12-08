@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0",
+  "note": "학습 주제를 기준으로 묶은 자체 제작 연습 세트입니다. 실제 기업 기출이나 출제 빈도 순위가 아니며, 같은 문제를 여러 관점에서 연습할 수 있도록 세트 간 중복을 허용합니다.",
+  "sets": [
+    {
+      "id": "foundations",
+      "title": "기본 설계부터 차근차근",
+      "description": "작은 API에서 시작해 상태 관리, 요청 제한, 파일 데이터의 저장 경로를 연습합니다. 입문 문제부터 중급 문제로 이어집니다.",
+      "problem_ids": [
+        "simple-url-shortener",
+        "rate-limiter",
+        "file-storage"
+      ]
+    },
+    {
+      "id": "realtime-delivery",
+      "title": "실시간 전달과 비동기 처리",
+      "description": "알림과 채팅, 예약 작업을 통해 지연·재시도·중복·워커 장애를 함께 다룹니다.",
+      "problem_ids": [
+        "notification-system",
+        "chat-system",
+        "job-scheduler"
+      ]
+    },
+    {
+      "id": "high-traffic-reads",
+      "title": "읽기 트래픽과 데이터 제공",
+      "description": "링크 조회, 뉴스 피드, 파일 다운로드의 서로 다른 병목을 비교하고 캐시와 데이터 전송 경로를 설계합니다.",
+      "problem_ids": [
+        "simple-url-shortener",
+        "news-feed",
+        "file-storage"
+      ]
+    },
+    {
+      "id": "consistency-workflows",
+      "title": "정합성과 실패 복구",
+      "description": "재고·결제·작업 실행에서 반드시 지킬 불변식을 정하고 동시 요청과 불확실한 실패를 복구합니다.",
+      "problem_ids": [
+        "inventory-system",
+        "payment-system",
+        "job-scheduler"
+      ]
+    }
+  ]
+}
