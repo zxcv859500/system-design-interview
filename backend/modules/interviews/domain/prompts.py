@@ -1,5 +1,5 @@
 """Provider-independent interview policies and inference request construction."""
-from .session import CRITERIA, LEGACY_PROMPT_VERSION, PHASES, PREVIOUS_PROMPT_VERSION, WEIGHTS
+from .session import CRITERIA, LEGACY_PROMPT_VERSION, PHASES, PREVIOUS_PROMPT_VERSION, V3_PROMPT_VERSION, WEIGHTS
 from .context import COMPACTION_POLICY, COMPACTION_SCHEMA, context_records
 from backend.core.errors import ProviderError
 from .report import REPORT_SCHEMA
@@ -19,12 +19,20 @@ V2_REPORT_CALIBRATION_POLICY = """평가는 공개 문제의 scope·deliverables
 점수 기준: 1은 핵심 흐름을 깨는 명시적 오류, 2는 질문된 핵심 요구를 충족하지 못한다고 후보자가 밝히거나 설명한 근거가 있을 때, 3은 공개 범위의 기본 흐름이 일관되게 동작할 때, 4는 해당 기준에 중요한 실패·정합성·규모 영향을 설명하고 설계 선택을 연결할 때, 5는 그 기준의 종단 간 동작과 검증 또는 대안 비교까지 기록이 뒷받침할 때입니다. 높은 점수는 특정 기술이나 정답 아키텍처를 요구하지 않습니다.
 각 reason은 점수에 맞는 구체적인 관찰을 설명하고 evidence는 그 판단을 직접 뒷받침하는 짧은 원문을 고르세요. 인용 자체가 있다는 이유만으로 관련 없는 문장을 근거로 삼지 마세요.
 summary는 관찰 범위와 주요 결론을 간결하게 설명하세요. strengths와 improvements는 각각 가장 중요한 항목만 최대 3개 작성하고, improvements는 기존 evidence가 뒷받침하는 다음 설계 행동으로 표현하세요. criteria 평가와 모순되는 총평이나 기록에 없는 사실을 추가하지 마세요."""
-REPORT_CALIBRATION_POLICY = """평가는 공개 문제의 scope·deliverables와 실제 면접 질문에 맞춰 criterion별로 독립적으로 판단하세요.
+V3_REPORT_CALIBRATION_POLICY = """평가는 공개 문제의 scope·deliverables와 실제 면접 질문에 맞춰 criterion별로 독립적으로 판단하세요.
 질문하지 않은 주제나 단순한 언급 부재는 감점하지 말고, 근거가 없으면 not_observed로 두세요. 직접 질문을 받은 뒤 후보자가 모른다고 하거나 설계를 하지 않았다고 명시한 경우에만 그 답변을 관찰 근거로 삼으세요.
 점수 기준: 1은 핵심 흐름을 깨는 명시적 오류, 2는 질문된 핵심 요구를 충족하지 못한다고 후보자가 밝히거나 설명한 근거가 있을 때, 3은 공개 범위의 기본 흐름 또는 그 기준에 해당하는 명시적 불변식이 일관될 때, 4는 동작 불변식에 더해 중요한 실패·정합성·규모 영향과 설계 선택을 연결할 때, 5는 종단 간 동작과 검증 또는 대안 비교까지 기록이 뒷받침할 때입니다. 높은 점수는 특정 기술이나 정답 아키텍처를 요구하지 않습니다.
 정합성 기준에서는 구체적인 상태 전이·원자적 결과·멱등성 불변식을 말하면 구현 세부가 없어도 observed로 평가할 수 있습니다. 요구사항 기준은 그 보장이 사용자에게 무엇을 제공하는지 평가하고, 정합성 기준은 그 보장이 여러 작업·실패 전후 상태에서 모순 없이 유지되는지를 평가하세요. 같은 인용을 두 기준에 사용할 때는 각 reason이 서로 다른 판단을 설명해야 합니다. 동작 불변식만 있고 구현·장애 대응이 없으면 정합성 점수는 3을 넘기지 마세요.
 각 reason은 점수에 맞는 구체적인 관찰을 설명하고 evidence는 그 판단을 직접 뒷받침하는 짧은 원문을 고르세요. 인용 자체가 있다는 이유만으로 관련 없는 문장을 근거로 삼지 마세요.
 summary는 관찰 범위와 주요 결론을 간결하게 설명하세요. strengths와 improvements는 각각 가장 중요한 항목만 최대 3개 작성하고, improvements는 기존 evidence가 뒷받침하는 다음 설계 행동으로 표현하세요. criteria 평가와 모순되는 총평이나 기록에 없는 사실을 추가하지 마세요."""
+DETAILED_FEEDBACK_POLICY = """개선점은 '확인해 보세요', '고려하세요', '테스트하세요'만으로 끝내지 마세요. 가장 중요한 개선점은 최대 3개까지, 짧지만 실행 가능한 설명으로 작성하세요. 각 항목에는 다음을 포함하세요.
+1. 후보자가 실제로 말했거나 설계 자료에 나타난 구체적 공백·오류와 이로 인해 공개 문제의 어떤 요청이나 실패 흐름에서 어떤 결과가 생기는지 설명하세요. 근거 없는 실패 시나리오를 후보자의 설계인 것처럼 단정하지 마세요.
+2. 올바른 결과를 결정하는 원칙이나 불변식을 명시하세요. 예: 부분 성공이 허용되는지, 실패 시 어떤 상태여야 하는지, 재시도해도 중복 효과가 없어야 하는지.
+3. 그 원칙을 만족하는 구체적인 수정 흐름을 하나 보여 주세요. 관련 상태·키·트랜잭션·멱등성 키·보상 동작·실패 처리 중 문제에 필요한 요소를 명시하고, 요청 전후에 무엇이 일어나는지 설명하세요. 비동기 보상 흐름을 대안으로 권할 때는 해제가 끝나기 전에 최종 실패로 응답하면 남는 중간 상태를 설명하고, 필요한 소유권 확인과 재시도 조건을 포함하세요. 정확한 구현이 기록만으로 결정되지 않으면 합리적인 가정을 밝히세요.
+4. 동일한 불변식과 공개 요구사항을 지키는 대안을 인정하세요. 보장의 외부 가시성이나 완료 시점이 달라지는 설계를 동등한 대안처럼 제시하지 말고, 그 차이를 밝혀 주세요. 특정 저장소·메시지 브로커·프레임워크만 유일한 정답처럼 강요하지 마세요.
+이 설명은 기록에 실제로 관찰된 답변 또는 직접 질문 뒤 확인된 공백에 근거해야 합니다. 맞는 방향만 말하고 실행 방법을 생략하지 말되, 최대 1,000자 안에서 문제·원칙·수정 순서·대안을 구분해 간결하게 작성하세요. 잘한 부분까지 무시하거나 가상의 요구사항을 추가하지 마세요.
+예: 후보자가 '묶음 예매에서 일부 좌석을 잡은 뒤 나머지 좌석 확보가 실패해도 먼저 잡은 좌석을 유지한다'고 답했고 공개 요구가 전부 성공 또는 전부 실패인 경우, '두 번째 좌석을 확보하지 못했는데 첫 좌석을 HELD로 남기면 묶음 예약은 실패해도 다른 사용자가 첫 좌석을 예약할 수 없습니다. 성공 시 모든 좌석은 같은 예약에 속하고 완료된 실패 시 그 예약이 점유한 좌석은 0개여야 합니다. 한 트랜잭션에서 좌석들을 갱신할 수 있다면 예약 가능한 좌석만 같은 reservationId로 조건부 갱신하세요. 갱신 수가 요청한 서로 다른 좌석 수와 같을 때만 커밋하고 성공을 반환하며, 하나라도 부족하면 전부 롤백한 뒤 실패를 반환하세요. 다중 키 조건부 쓰기로 같은 원자성을 제공해도 됩니다. 분산 보상만 가능하다면 reservationId 소유 좌석만 멱등 해제하고 해제 완료 전에는 최종 실패로 응답하지 마세요.'처럼 원인·결과, 불변식, 수정 순서, 대안을 설명할 수 있습니다. 예시의 문제·요구사항이 현재 기록과 맞을 때만 그 내용을 사용하세요."""
+REPORT_CALIBRATION_POLICY = V3_REPORT_CALIBRATION_POLICY + "\n" + DETAILED_FEEDBACK_POLICY
 LEGACY_RUBRIC = [
     "명시된 요구사항·범위·제약과 확인한 가정의 일관성",
     "공개된 수치 또는 후보자가 밝힌 가정에 근거한 용량·병목 추정",
@@ -41,7 +49,7 @@ V2_RUBRIC = [
     "해당 설계에서 현실적인 장애·재시도·복구·관측 방법을 설명했는가",
     "선택한 접근을 요구사항에 연결하고 중요한 대안과 비용·복잡성·한계를 비교했는가",
 ]
-RUBRIC = [
+V3_RUBRIC = [
     "공개 문제의 기능 범위·비기능 목표를 확인하고 가정과 제약을 서로 일치시켰는가",
     "단위가 분명한 규모 추정으로 저장량·처리량·핫스폿 등 설계에 영향을 주는 병목을 설명했는가",
     "문제의 핵심 읽기·쓰기 흐름에서 각 컴포넌트의 책임과 데이터 이동을 연결했는가",
@@ -49,6 +57,7 @@ RUBRIC = [
     "해당 설계에서 현실적인 장애·재시도·복구·관측 방법을 설명했는가",
     "선택한 접근을 요구사항에 연결하고 중요한 대안과 비용·복잡성·한계를 비교했는가",
 ]
+RUBRIC = V3_RUBRIC
 
 
 def build_response_request(session: dict, *, problem: dict | None, private_problem: dict | None) -> dict:
@@ -61,6 +70,7 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
     prompt_version = session.get("promptVersion")
     legacy_prompt = prompt_version == LEGACY_PROMPT_VERSION
     previous_prompt = prompt_version == PREVIOUS_PROMPT_VERSION
+    v3_prompt = prompt_version == V3_PROMPT_VERSION
     evaluating = job["kind"] == "evaluation"
     current_revision = session["frozenRevision"] if evaluating else job["revision"]
     if current_revision is None:
@@ -88,7 +98,7 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
         trusted["clarifications"] = private_problem["clarifications"]
     instructions = EVALUATOR_POLICY if evaluating else INTERVIEWER_POLICY
     if evaluating and not legacy_prompt:
-        calibration = V2_REPORT_CALIBRATION_POLICY if previous_prompt else REPORT_CALIBRATION_POLICY
+        calibration = V2_REPORT_CALIBRATION_POLICY if previous_prompt else V3_REPORT_CALIBRATION_POLICY if v3_prompt else REPORT_CALIBRATION_POLICY
         instructions += "\n\n" + calibration
     elif not evaluating and not legacy_prompt:
         instructions += "\n\n" + INTERVIEWER_CALIBRATION_POLICY

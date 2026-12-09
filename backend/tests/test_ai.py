@@ -19,7 +19,7 @@ REPORT_POLICY = OutputPolicy(REPORT_OUTPUT_LIMIT)
 
 def session():
     return {
-        "id": "s1", "owner": "private-owner", "problemId": "inventory-system", "problemVersion": "1.0.0", "promptVersion": "interview-ko-v3",
+        "id": "s1", "owner": "private-owner", "problemId": "inventory-system", "problemVersion": "1.0.0", "promptVersion": "interview-ko-v4",
         "version": 1, "createdAt": 0, "updatedAt": 0, "status": "ACTIVE", "phase": 0, "elapsedMs": 1000, "activeSince": None,
         "revisions": [{"id": 1, "at": 0, "document": empty_workspace()}], "turns": [],
         "job": {"id": "j1", "kind": "interview", "status": "queued", "createdAt": 0, "leaseUntil": 0, "attempt": 1, "revision": 1, "phase": 0},
@@ -60,6 +60,15 @@ class RequestTests(unittest.TestCase):
         self.assertIn("데이터 불변식을 다뤘는가", request["instructions"])
         self.assertEqual([revision["id"] for revision in data["revisions"]], [2])
         self.assertEqual(data["revisions"][0]["equivalentRevisions"], [1])
+
+    def test_v3_prompt_keeps_its_calibration_without_new_detailed_feedback_policy(self):
+        state = session()
+        state.update(promptVersion="interview-ko-v3", status="EVALUATING", frozenRevision=1)
+        state["job"]["kind"] = "evaluation"
+        request = build_response_request(state)
+        self.assertIn("동작 불변식만 있고 구현·장애 대응이 없으면 정합성 점수는 3을 넘기지 마세요", request["instructions"])
+        self.assertNotIn("개선점은 '확인해 보세요'", request["instructions"])
+        self.assertNotIn("해제 완료 전에는 최종 실패로 응답하지 마세요", request["instructions"])
 
     def test_interview_policy_separates_untrusted_input_and_uses_job_phase(self):
         state = session()
@@ -103,6 +112,11 @@ class RequestTests(unittest.TestCase):
         self.assertIn("정합성 기준에서는 구체적인 상태 전이", request["instructions"])
         self.assertIn("3을 넘기지 마세요", request["instructions"])
         self.assertIn("다음 설계 행동", request["instructions"])
+        self.assertIn("'확인해 보세요', '고려하세요', '테스트하세요'만으로 끝내지 마세요", request["instructions"])
+        self.assertIn("문제·원칙·수정 순서·대안을 구분", request["instructions"])
+        self.assertIn("해제 완료 전에는 최종 실패로 응답하지 마세요", request["instructions"])
+        self.assertIn("하나라도 부족하면 전부 롤백한 뒤 실패를 반환", request["instructions"])
+        self.assertIn("같은 reservationId로 조건부 갱신", request["instructions"])
         self.assertNotIn("evaluation_focus", request["instructions"])
         self.assertNotIn("UNRELATED_REVISION", json.dumps(request))
 

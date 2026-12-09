@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from hashlib import sha256
 
-from .session import PREVIOUS_PROMPT_VERSION, PROMPT_VERSION
+from .session import PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION
 from .validation import js_stringify, utf16_len
 
 COMPACTION_TRIGGER_CHARS = 24_000
@@ -138,7 +138,7 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
     turns = session["turns"][memory["throughTurnCount"]:] if memory else session["turns"]
     ids = {turn["revision"] for turn in turns if turn["role"] == "user"} | {current}
     revisions = _revisions(session, ids)
-    if session.get("promptVersion") in (PREVIOUS_PROMPT_VERSION, PROMPT_VERSION):
+    if session.get("promptVersion") in (PREVIOUS_PROMPT_VERSION, V3_PROMPT_VERSION, PROMPT_VERSION):
         revisions = _deduplicate_revisions(revisions, current)
     if evaluating and any(revision["id"] > current for revision in revisions):
         raise ValueError("Evaluation revision is newer than frozen design")
