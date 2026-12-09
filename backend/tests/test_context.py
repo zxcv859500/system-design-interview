@@ -27,6 +27,18 @@ def large_session(pairs=12, text_length=1800):
 
 
 class ContextTests(unittest.TestCase):
+    def test_known_model_context_window_controls_trigger_with_a_request_size_cap(self):
+        state = large_session()
+        state["model"] = {"provider": "openrouter", "id": "vendor/small", "contextWindowTokens": 64_000}
+        self.assertIsNotNone(plan_compaction(state))
+
+        state["model"]["contextWindowTokens"] = 128_000
+        self.assertIsNone(plan_compaction(state))
+
+        very_large = large_session(30, 1800)
+        very_large["model"] = {"provider": "gemini", "id": "gemini-test", "contextWindowTokens": 1_000_000}
+        self.assertIsNotNone(plan_compaction(very_large))
+
     def test_small_context_and_insufficient_old_material_do_not_compact(self):
         for state in (large_session(2), large_session(12, 10)):
             self.assertIsNone(plan_compaction(state))

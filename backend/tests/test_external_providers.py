@@ -17,7 +17,7 @@ from backend.modules.models.ports import OutputPolicy
 from backend.modules.models.service import ModelService
 from backend.modules.interviews.domain.report import REPORT_OUTPUT_LIMIT
 from backend.modules.interviews.domain.context import plan_compaction
-from backend.modules.models.adapters.providers import MultiProvider, _native_request, _native_result
+from backend.modules.models.adapters.providers import MultiProvider, _context_window_tokens, _native_request, _native_result
 from backend.tests.test_jobs import session
 from backend.tests.test_compaction_flow import long_session
 
@@ -88,6 +88,23 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
             await task
         return await self.ai.retrieve_response(pending["id"], request.output_limit)
 
+    async def test_published_context_window_is_sanitized_and_pinned_to_model_selection(self):
+        self.assertEqual(_context_window_tokens({"context_length": 128_000}), 128_000)
+        self.assertIsNone(_context_window_tokens({"context_length": True}))
+        self.assertIsNone(_context_window_tokens({"context_length": 999_999_999}))
+        original_request = self.ai._request
+
+        async def request_with_context_window(provider, key, method, url, **kwargs):
+            result = await original_request(provider, key, method, url, **kwargs)
+            if provider == "openrouter" and url.endswith("/models/user"):
+                result["data"][0]["context_length"] = 128_000
+            return result
+
+        self.ai._request = request_with_context_window
+        await self.ai.connect("openrouter", KEY_R)
+        selected = await self.ai.ensure_model({"provider": "openrouter", "id": "vendor/model-test:free"})
+        self.assertEqual(selected["contextWindowTokens"], 128_000)
+
     async def test_connections_validate_before_private_storage_and_return_only_safe_catalog(self):
         initial = await self.ai.catalog()
         self.assertEqual([item["connected"] for item in initial], [True, False, False, False])
@@ -135,6 +152,12 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
                 await self.ai.ensure_model({"provider": provider, "id": identifier})
                 with self.assertRaises(ProviderError):
                     await self.ai.ensure_model({"provider": provider, "id": identifier + "a"})
+
+    async def test_chatgpt_context_window_metadata_is_kept_when_catalog_advertises_it(self):
+        self.gpt.list_models.return_value = {"connected": True, "models": [
+            {"id": "gpt-6-astra", "name": "GPT-6 Astra", "contextWindowTokens": 128_000}]}
+        selected = await self.ai.ensure_model({"provider": "chatgpt", "id": "gpt-6-astra"})
+        self.assertEqual(selected["contextWindowTokens"], 128_000)
 
     async def test_native_jobs_keep_instructions_separate_and_record_actual_usage(self):
         for provider, key in (("anthropic", KEY_A), ("gemini", KEY_G), ("openrouter", KEY_R)):

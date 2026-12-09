@@ -8,7 +8,13 @@ from .session import PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION
 from .validation import js_stringify, utf16_len
 
 COMPACTION_TRIGGER_CHARS = 24_000
+# Provider context windows are optional; UTF-16 units remain the portable size estimate.
+COMPACTION_CONTEXT_WINDOW_RATIO = 0.70
+COMPACTION_MAX_TRIGGER_CHARS = 100_000
+COMPACTION_PROMPT_OVERHEAD_CHARS = 8_000
 COMPACTION_MIN_NEW_CHARS = 12_000
+COMPACTION_MIN_NEW_WINDOW_RATIO = 0.20
+COMPACTION_MIN_NEW_FLOOR_CHARS = 2_000
 COMPACTION_RECENT_TURNS = 8
 COMPACTION_MIN_NEW_TURNS = 4
 COMPACTION_OUTPUT_LIMIT = 24_000
@@ -145,7 +151,13 @@ def plan_compaction(session: dict) -> dict | None:
         return None
     records = context_records(session)
     before = _size(records)
-    if before < COMPACTION_TRIGGER_CHARS:
+    model = session.get("model") if isinstance(session.get("model"), dict) else {}
+    context_window = model.get("contextWindowTokens")
+    if type(context_window) is int and 1_000 <= context_window <= 2_000_000:
+        trigger = min(COMPACTION_MAX_TRIGGER_CHARS, int(context_window * COMPACTION_CONTEXT_WINDOW_RATIO))
+        if before + COMPACTION_PROMPT_OVERHEAD_CHARS < trigger:
+            return None
+    elif before < COMPACTION_TRIGGER_CHARS:
         return None
     memory = _valid_memory(session)
     previous_count = memory["throughTurnCount"] if memory else 0
@@ -160,7 +172,11 @@ def plan_compaction(session: dict) -> dict | None:
         "turns": _turns(turns[previous_count:count]),
         "revisions": [revision for revision in records["revisions"] if revision["id"] not in kept_revisions],
     }
-    if _size(removable) < COMPACTION_MIN_NEW_CHARS:
+    min_new_chars = COMPACTION_MIN_NEW_CHARS
+    if type(context_window) is int and 1_000 <= context_window <= 2_000_000:
+        min_new_chars = min(COMPACTION_MIN_NEW_CHARS,
+                            max(COMPACTION_MIN_NEW_FLOOR_CHARS, int(context_window * COMPACTION_MIN_NEW_WINDOW_RATIO)))
+    if _size(removable) < min_new_chars:
         return None
     return {"throughTurnCount": count, "throughTurnId": turns[count - 1]["id"],
             "sourceHash": _prefix_hash(session, count), "beforeChars": before}

@@ -89,6 +89,16 @@ def _model_id(provider, value):
     return isinstance(value, str) and len(value) <= MODEL_ID_LIMITS[provider] and bool(pattern.fullmatch(value))
 
 
+def _context_window_tokens(model):
+    if not isinstance(model, dict):
+        return None
+    for field in ("contextWindowTokens", "context_length", "inputTokenLimit", "context_window", "max_input_tokens"):
+        value = model.get(field)
+        if type(value) is int and 1_000 <= value <= 2_000_000:
+            return value
+    return None
+
+
 def _schema_for_anthropic(value):
     """Keep backend validation authoritative for constraints Anthropic cannot decode."""
     if isinstance(value, list):
@@ -333,7 +343,11 @@ class MultiProvider:
                             or re.search(r"(?:^|-)(?:image|audio|tts|live|embedding|robotics|computer-use)(?:-|$)", identifier)):
                         continue
                     name = item.get("displayName")
-                models.append({"id": identifier, "name": name[:160] if isinstance(name, str) and name.strip() else identifier})
+                model = {"id": identifier, "name": name[:160] if isinstance(name, str) and name.strip() else identifier}
+                context_window = _context_window_tokens(item)
+                if context_window is not None:
+                    model["contextWindowTokens"] = context_window
+                models.append(model)
             if not cursor:
                 break
             if not isinstance(cursor, str) or len(cursor) > 1000 or cursor in cursors:
@@ -363,9 +377,17 @@ class MultiProvider:
     async def _chatgpt_status(self):
         try:
             catalog = await self.chatgpt.list_models()
+            models = []
+            for item in catalog.get("models", []):
+                if not isinstance(item, dict) or not _model_id("chatgpt", item.get("id")) or not isinstance(item.get("name"), str):
+                    continue
+                model = {"id": item["id"], "name": item["name"]}
+                context_window = _context_window_tokens(item)
+                if context_window is not None:
+                    model["contextWindowTokens"] = context_window
+                models.append(model)
             gpt = {"id": "chatgpt", "name": "ChatGPT", "connected": catalog.get("connected") is True,
-                   "models": [{"id": item["id"], "name": item["name"]} for item in catalog.get("models", [])
-                              if isinstance(item, dict) and _model_id("chatgpt", item.get("id")) and isinstance(item.get("name"), str)]}
+                   "models": models}
             if catalog.get("error"):
                 gpt["error"] = "ChatGPT 모델 목록을 확인하지 못했습니다. 서버의 플랜 연결을 확인해 주세요."
         except Exception:
