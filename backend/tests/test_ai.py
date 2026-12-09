@@ -19,7 +19,7 @@ REPORT_POLICY = OutputPolicy(REPORT_OUTPUT_LIMIT)
 
 def session():
     return {
-        "id": "s1", "owner": "private-owner", "problemId": "inventory-system", "problemVersion": "1.0.0", "promptVersion": "interview-ko-v2",
+        "id": "s1", "owner": "private-owner", "problemId": "inventory-system", "problemVersion": "1.0.0", "promptVersion": "interview-ko-v3",
         "version": 1, "createdAt": 0, "updatedAt": 0, "status": "ACTIVE", "phase": 0, "elapsedMs": 1000, "activeSince": None,
         "revisions": [{"id": 1, "at": 0, "document": empty_workspace()}], "turns": [],
         "job": {"id": "j1", "kind": "interview", "status": "queued", "createdAt": 0, "leaseUntil": 0, "attempt": 1, "revision": 1, "phase": 0},
@@ -46,6 +46,20 @@ class RequestTests(unittest.TestCase):
         self.assertIn("공개된 수치 또는 후보자가 밝힌 가정에 근거한 용량·병목 추정", request["instructions"])
         self.assertNotIn("equivalentRevisions", json.dumps(data))
         self.assertEqual([revision["id"] for revision in data["revisions"]], [1, 2])
+
+    def test_v2_prompt_keeps_its_rubric_and_duplicate_revision_input(self):
+        state = session()
+        state.update(promptVersion="interview-ko-v2", status="EVALUATING", frozenRevision=2)
+        state["job"]["kind"] = "evaluation"
+        state["revisions"].append({"id": 2, "at": 1, "document": empty_workspace()})
+        state["turns"] = [{"id": "u1", "role": "user", "text": "첫 답변", "at": 0, "revision": 1, "phase": 0}]
+        request = build_response_request(state)
+        data = json.loads(request["input"][0]["content"][0]["text"])
+        self.assertIn("직접 질문을 받은 뒤", request["instructions"])
+        self.assertNotIn("정합성 기준에서는 구체적인 상태 전이", request["instructions"])
+        self.assertIn("데이터 불변식을 다뤘는가", request["instructions"])
+        self.assertEqual([revision["id"] for revision in data["revisions"]], [2])
+        self.assertEqual(data["revisions"][0]["equivalentRevisions"], [1])
 
     def test_interview_policy_separates_untrusted_input_and_uses_job_phase(self):
         state = session()
@@ -86,6 +100,8 @@ class RequestTests(unittest.TestCase):
         self.assertNotIn("clarifications", request["instructions"])
         self.assertIn("직접 질문을 받은 뒤", request["instructions"])
         self.assertIn("단위가 분명한 규모 추정", request["instructions"])
+        self.assertIn("정합성 기준에서는 구체적인 상태 전이", request["instructions"])
+        self.assertIn("3을 넘기지 마세요", request["instructions"])
         self.assertIn("다음 설계 행동", request["instructions"])
         self.assertNotIn("evaluation_focus", request["instructions"])
         self.assertNotIn("UNRELATED_REVISION", json.dumps(request))
