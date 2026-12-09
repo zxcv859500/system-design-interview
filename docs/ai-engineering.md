@@ -2,7 +2,7 @@
 
 이 문서는 AI 입력 구성, 누적 요약, 평가 근거 검증, 모델 제공자 연동, 비동기 작업의 설계와 검증 범위를 설명한다. 제품 개요는 [포트폴리오 문서](portfolio.md), 실행 방법은 [README](../README.md)를 참고한다.
 
-관련 구현은 `backend/modules/interviews/domain/`의 `context.py`·`prompts.py`·`report.py`, `backend/modules/interviews/jobs.py`, `backend/modules/models/adapters/`의 `chatgpt.py`·`providers.py`에 나뉜다. 면접 서비스는 모델 실행과 문제 조회를 계약으로 받아 사용하며, 순수 도메인은 전달받은 문제 자료로 입력을 구성한다. 전체 소스 경계와 호출 흐름은 [아키텍처 문서](architecture.md), 변경 위치는 [백엔드 개발 안내](../backend/README.md)를 참고한다.
+관련 구현은 `backend/modules/interviews/domain/`의 `context.py`·`prompts.py`·`prompt_assets.py`·`report.py`, `requests.py`의 버전별 파일 로더, `domain/prompt_templates/ko/`의 프롬프트 자산, `backend/modules/interviews/jobs.py`, `backend/modules/models/adapters/`의 `chatgpt.py`·`providers.py`에 나뉜다. 면접 서비스는 모델 실행과 문제 조회를 계약으로 받아 사용하며, 순수 도메인은 전달받은 문제 자료와 프롬프트 자산으로 입력을 구성한다. 전체 소스 경계와 호출 흐름은 [아키텍처 문서](architecture.md), 변경 위치는 [백엔드 개발 안내](../backend/README.md)를 참고한다.
 
 ## AI와 서버가 각각 결정하는 것
 
@@ -120,6 +120,12 @@ sequenceDiagram
 새 면접은 실행 가능한 개선 설명을 보강한 `interview-ko-v4`를 고정한다. `interview-ko-v4`는 `interview-ko-v3`의 점수 보정 기준을 유지하면서, 개선점에 문제와 영향, 지켜야 할 불변식, 단계별 수정 예, 같은 보장을 제공하는 대안을 포함하도록 한다. “확인하세요”나 “테스트하세요”만으로 끝내지 않으며, 1,000자 제한 안에서 공개 문제와 실제 답변 근거를 사용한다. 묶음 예매 일부 실패를 예로 들면, 예약 ID를 사용한 조건부 선점, 모든 좌석 확보 시에만 커밋, 일부 확보 후 실패 시 롤백을 설명하고 전부 성공 또는 0석 점유라는 불변식을 제시한다. 분산 보상 흐름도 허용하지만 소유권 확인을 거쳐 멱등 해제하고, 해제 완료 전에는 최종 실패로 응답하지 않아야 한다. 외부에 보이는 중간 상태나 완료 시점이 달라지면 그 차이를 밝힌다.
 
 기존 `interview-ko-v3` 면접은 이전 점수 기준과 개선 피드백 정책을, `interview-ko-v2` 면접은 이전 점수 기준과 중복 스냅샷 연결 정책을, `interview-ko-v1` 면접은 기존 평가 기준과 전체 설계 입력을 유지한다.
+
+### 프롬프트 파일과 버전 관리
+
+프롬프트 본문은 `backend/modules/interviews/domain/prompt_templates/ko/interview-ko-vN/` 아래의 `interviewer.md`, `evaluator.md`, `rubric.json`, `compaction.md`에 보관한다. `requests.py`는 세션의 `promptVersion`에 맞는 파일 묶음을 읽고 캐시해 도메인 요청 작성기에 전달한다. `prompts.py`는 해당 본문에 서버의 공개 문제·상태·출력 스키마를 결합하고, 평가 결과의 검증과 저장은 기존 코드 경계에서 처리한다.
+
+새 프롬프트 동작을 만들 때는 새 버전 디렉터리를 추가하고 새 면접이 그 버전을 고정하도록 한다. 이미 세션에 사용된 v1~vN 파일은 고치지 않는다. 이전 버전의 의도된 정책 변경은 다음 버전을 추가해 처리한다. 테스트는 각 버전이 올바른 면접관·평가자 본문, rubric, 압축 지침을 공급하는지 확인한다.
 
 평가 스키마는 다음 여섯 기준을 요구한다.
 

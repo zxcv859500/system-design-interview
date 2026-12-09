@@ -11,6 +11,7 @@ from backend.tests.factories import build_response_request, generation_request
 from backend.modules.models.ports import OutputPolicy
 from backend.modules.interviews.domain import CRITERIA, empty_workspace
 from backend.modules.interviews.domain.report import REPORT_OUTPUT_LIMIT, validate_report
+from backend.modules.interviews.requests import get_prompt_assets
 
 BASE = "http://127.0.0.1:5173/__local-ai/v1"
 INTERVIEW_POLICY = OutputPolicy(12_000, True)
@@ -33,6 +34,28 @@ def reply(text="다음으로 데이터 모델을 설명해 주세요.", **extra)
 
 
 class RequestTests(unittest.TestCase):
+    def test_versioned_prompt_assets_supply_each_request_policy_rubric_and_compaction(self):
+        for version in ("interview-ko-v1", "interview-ko-v2", "interview-ko-v3", "interview-ko-v4"):
+            with self.subTest(version=version):
+                assets = get_prompt_assets(version)
+                state = session()
+                state["promptVersion"] = version
+                request = build_response_request(state)
+                self.assertTrue(request["instructions"].startswith(assets["interviewer"]))
+
+                state.update(status="EVALUATING", frozenRevision=1)
+                state["job"].update(kind="evaluation", contextPlan=None)
+                request = build_response_request(state)
+                data = json.loads(request["instructions"].split("서버가 제공한 문제와 상태:\n", 1)[1].split("\n입력의 memory", 1)[0])
+                self.assertTrue(request["instructions"].startswith(assets["evaluator"]))
+                self.assertEqual([item["focus"] for item in data["rubric"]], list(assets["rubric"]))
+
+                state.update(status="ACTIVE", frozenRevision=None)
+                state["job"].update(kind="interview", contextPlan={"throughTurnCount": 1, "throughTurnId": "u1"})
+                request = build_response_request(state)
+                self.assertIn(assets["compaction"], request["instructions"])
+        self.assertEqual(get_prompt_assets("unknown-version"), get_prompt_assets("interview-ko-v4"))
+
     def test_legacy_prompt_version_keeps_its_rubric_and_full_revision_history(self):
         state = session()
         state.update(promptVersion="interview-ko-v1", status="EVALUATING", frozenRevision=2)
