@@ -11,7 +11,8 @@ from .validation import DomainError, js_stringify, validate_mutation
 PHASES = ["요구사항", "규모 추정", "아키텍처", "심화 설계", "마무리"]
 CRITERIA = ["requirements", "capacity", "architecture", "data_consistency", "reliability", "tradeoffs"]
 WEIGHTS = {"requirements": 15, "capacity": 10, "architecture": 25, "data_consistency": 20, "reliability": 20, "tradeoffs": 10}
-PROMPT_VERSION = "interview-ko-v1"
+LEGACY_PROMPT_VERSION = "interview-ko-v1"
+PROMPT_VERSION = "interview-ko-v2"
 MAX_DURATION_MS = 60 * 60 * 1_000
 MAX_ANSWERS = 30
 MAX_REVISIONS = 100

@@ -19,6 +19,7 @@
       "problem_ids": [
         "notification-system",
         "chat-system",
+        "ride-hailing",
         "job-scheduler"
       ]
     },
@@ -39,6 +40,36 @@
       "problem_ids": [
         "inventory-system",
         "payment-system",
+        "job-scheduler"
+      ]
+    },
+    {
+      "id": "flash-sales",
+      "title": "한정 자원과 결제",
+      "description": "재고·좌석을 예약하고 결제 결과에 맞춰 확정하거나 풀어 주는 흐름을 연습합니다.",
+      "problem_ids": [
+        "inventory-system",
+        "ticket-booking",
+        "payment-system"
+      ]
+    },
+    {
+      "id": "content-pipelines",
+      "title": "콘텐츠 수집과 전달",
+      "description": "콘텐츠를 발견·저장·변환한 뒤 빠르게 전달하는 파이프라인을 설계합니다.",
+      "problem_ids": [
+        "web-crawler",
+        "file-storage",
+        "video-streaming"
+      ]
+    },
+    {
+      "id": "event-analytics",
+      "title": "실시간 집계와 랭킹",
+      "description": "중복·지연 이벤트를 처리하고 최신 순위와 확정 집계를 함께 제공합니다.",
+      "problem_ids": [
+        "trending-top-k",
+        "ad-click-aggregator",
         "job-scheduler"
       ]
     }

@@ -89,6 +89,29 @@ class ContextTests(unittest.TestCase):
         state["status"] = "COMPLETED"
         self.assertNotIn("memory", context_records(state))
 
+    def test_identical_design_revisions_are_sent_once_with_citation_aliases(self):
+        state = create_session("dedupe-test", "private-owner", "simple-url-shortener", 0)
+        unchanged = copy.deepcopy(state["revisions"][0]["document"])
+        changed = {**empty_workspace(), "notes": "캐시 만료 정책"}
+        state["revisions"].extend([
+            {"id": 1, "at": 1, "document": unchanged},
+            {"id": 2, "at": 2, "document": changed},
+            {"id": 3, "at": 3, "document": copy.deepcopy(changed)},
+        ])
+        state["turns"].extend([
+            {"id": "u0", "role": "user", "text": "기초 답변", "at": 0, "revision": 0, "phase": 0},
+            {"id": "u1", "role": "user", "text": "첫 답변", "at": 1, "revision": 1, "phase": 0},
+            {"id": "u2", "role": "user", "text": "두 번째 답변", "at": 2, "revision": 2, "phase": 1},
+        ])
+        state["job"] = {"id": "job", "kind": "interview", "revision": 3, "phase": 1}
+
+        records = context_records(state)
+        self.assertEqual([revision["id"] for revision in records["revisions"]], [0, 3])
+        self.assertEqual(records["revisions"][0]["equivalentRevisions"], [1])
+        self.assertEqual(records["revisions"][1]["equivalentRevisions"], [2])
+        self.assertEqual(records["currentRevision"], 3)
+        self.assertEqual(len(records["revisions"]), 2)
+
     def test_tampered_or_stale_cache_falls_back_without_dropping_records(self):
         base = large_session()
         self.assertTrue(accept_compaction(base, plan_compaction(base), summary()))

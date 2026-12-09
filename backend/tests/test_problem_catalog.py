@@ -31,10 +31,11 @@ def test_seed_sync_is_idempotent_persistent_and_sets_reference_real_problems(cat
     reopened = SQLiteProblemRepository(repository.path)
     assert reopened.list_public_problems() == seeds.public
     assert reopened.list_sets() == seeds.sets
-    assert len(seeds.public) == 9 and len(seeds.sets) == 4
+    assert len(seeds.public) == 15 and len(seeds.sets) == 7
+    assert {"ticket-booking", "ride-hailing", "video-streaming", "web-crawler", "trending-top-k", "ad-click-aggregator"} <= {p["id"] for p in seeds.public}
     assert all(set(s["problem_ids"]) <= {p["id"] for p in seeds.public} for s in seeds.sets)
     with sqlite3.connect(repository.path) as db:
-        assert db.execute("SELECT count(*) FROM problem_versions").fetchone()[0] == 9
+        assert db.execute("SELECT count(*) FROM problem_versions").fetchone()[0] == len(seeds.public)
     # Reads are independent objects, not mutable module globals.
     returned = reopened.get_problem(seeds.public[0]["id"])
     returned["title"] = "changed by caller"
@@ -111,11 +112,16 @@ def test_http_catalog_uses_database_and_each_seed_starts_a_real_domain_session(t
     headers = {"x-seolgye-backend-secret": SECRET, "x-seolgye-admin": "1"}
     with TestClient(app, client=("127.0.0.1", 54321), headers=headers) as client:
         assert client.get("/api/problems").status_code == 401
-        assert client.post("/api/auth/setup", json={"username": "catalog_admin", "password": "catalog-test-password"}).status_code == 200
+        setup = client.post("/api/auth/setup", json={"username": "catalog_admin", "password": "catalog-test-password"})
+        assert setup.status_code == 200
+        owner_id = setup.json()["user"]["id"]
         public = client.get("/api/problems").json()
-        assert len(public["problems"]) == 9 and len(public["sets"]) == 4
+        assert len(public["problems"]) == 15 and len(public["sets"]) == 7
         assert "clarifications" not in json.dumps(public)
-        for problem in public["problems"]:
+        for index, problem in enumerate(public["problems"]):
+            if index and index % 10 == 0:
+                with sqlite3.connect(store.path) as db:
+                    db.execute("UPDATE daily_usage SET count=0 WHERE owner_day LIKE ?", (f"{owner_id}:%",))
             created = client.post("/api/interviews", json={"problemId": problem["id"], "requestId": str(uuid4())})
             assert created.status_code == 201, created.text
             session = created.json()

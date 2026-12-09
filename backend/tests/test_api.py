@@ -84,7 +84,7 @@ class ApiTests(unittest.TestCase):
 
     def test_public_problems_and_openapi_keep_the_existing_shapes_and_usable_post_bodies(self):
         problems = self.call("GET", "/api/problems").json()
-        self.assertEqual(len(problems["problems"]), 9)
+        self.assertEqual(len(problems["problems"]), 15)
         self.assertNotIn("clarifications", json.dumps(problems))
         schema = self.call("GET", "/openapi.json").json()
         for path in ["/api/interviews", "/api/interviews/{id}"]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from hashlib import sha256
 
+from .session import PROMPT_VERSION
 from .validation import js_stringify, utf16_len
 
 COMPACTION_TRIGGER_CHARS = 24_000
@@ -65,6 +66,24 @@ def _revisions(session: dict, ids: set) -> list[dict]:
     return selected
 
 
+def _deduplicate_revisions(revisions: list[dict], current_revision: int | None) -> list[dict]:
+    """Send identical snapshots once while retaining every source ID for citations."""
+    groups: dict[str, list[dict]] = {}
+    for revision in revisions:
+        key = js_stringify(revision["document"], sort_keys=True)
+        groups.setdefault(key, []).append(revision)
+
+    compacted = []
+    for group in groups.values():
+        representative = next((revision for revision in group if revision["id"] == current_revision), group[0])
+        record = {"id": representative["id"], "document": representative["document"]}
+        equivalent_ids = [revision["id"] for revision in group if revision["id"] != representative["id"]]
+        if equivalent_ids:
+            record["equivalentRevisions"] = equivalent_ids
+        compacted.append(record)
+    return sorted(compacted, key=lambda revision: revision["id"])
+
+
 def _prefix_hash(session: dict, count: int) -> str:
     turns = session["turns"][:count]
     source = {
@@ -119,6 +138,8 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
     turns = session["turns"][memory["throughTurnCount"]:] if memory else session["turns"]
     ids = {turn["revision"] for turn in turns if turn["role"] == "user"} | {current}
     revisions = _revisions(session, ids)
+    if session.get("promptVersion") == PROMPT_VERSION:
+        revisions = _deduplicate_revisions(revisions, current)
     if evaluating and any(revision["id"] > current for revision in revisions):
         raise ValueError("Evaluation revision is newer than frozen design")
     records = {
