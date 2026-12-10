@@ -25,11 +25,13 @@ def fail(session: dict, error: str, now: int | float | None = None) -> None:
     timestamp = _now(now)
     if job["kind"] == "interview" and session["status"] == "FINISHING":
         session["status"] = "EVALUATING"
+        session.pop("contextMemory", None)
         session["job"] = _evaluation_job(session, timestamp)
         return
     job.update(status="failed", error=error, leaseUntil=0)
     if job["kind"] == "evaluation":
         session["status"] = "EVALUATION_FAILED"
+        session.pop("contextMemory", None)
     else:
         session["activeSince"] = timestamp
 
@@ -52,6 +54,7 @@ def consume(session: dict, result: dict, now: int | float | None = None) -> None
         try:
             session["report"] = validate_report(parse_json(result["text"]), session)
             session["status"] = "COMPLETED"
+            session.pop("contextMemory", None)
             session["job"] = None
         except Exception:
             fail(session, "평가 근거 검증에 실패했습니다. 같은 면접 기록으로 평가를 다시 시도해 주세요.", timestamp)
@@ -80,6 +83,7 @@ def consume(session: dict, result: dict, now: int | float | None = None) -> None
         session["job"] = None
         if session["status"] == "FINISHING":
             session["status"] = "EVALUATING"
+            session.pop("contextMemory", None)
             session["job"] = _evaluation_job(session, timestamp)
         else:
             session["activeSince"] = min(timestamp, completed_at)

@@ -118,6 +118,8 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
         if job["kind"] == "evaluation" and (next_session["status"] != "EVALUATION_FAILED" or next_session["frozenRevision"] is None):
             raise DomainError(409, "평가 기록이 확정되지 않았습니다.")
         _require_call_budget(next_session, job["kind"])
+        if job["kind"] == "evaluation":
+            next_session.pop("contextMemory", None)
         next_session["job"] = queued_job(job["kind"], now, job["revision"], job["phase"])
         next_session["status"] = "EVALUATING" if job["kind"] == "evaluation" else "ACTIVE"
         next_session["activeSince"] = None
@@ -153,6 +155,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
             else:
                 _require_call_budget(next_session, "evaluation")
                 next_session["status"] = "EVALUATING"
+                next_session.pop("contextMemory", None)
                 next_session["job"] = queued_job("evaluation", now, revision, next_session["phase"])
     next_session["version"] += 1
     next_session["operations"][value["requestId"]] = {"hash": digest}
