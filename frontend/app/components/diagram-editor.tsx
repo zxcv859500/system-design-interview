@@ -56,11 +56,27 @@ async function legacyScene(document: Workspace): Promise<ExcalidrawInitialDataSt
     const source = document.nodes.find(node => node.id === edge.source);
     const target = document.nodes.find(node => node.id === edge.target);
     if (!source || !target) continue;
+    const sourceCenter = { x: source.position.x + 90, y: source.position.y + 46 };
+    const targetCenter = { x: target.position.x + 90, y: target.position.y + 46 };
+    const centerDeltaX = targetCenter.x - sourceCenter.x;
+    const centerDeltaY = targetCenter.y - sourceCenter.y;
+    if (centerDeltaX === 0 && centerDeltaY === 0) continue;
+    const sourceScale = Math.min(
+      centerDeltaX === 0 ? Number.POSITIVE_INFINITY : 90 / Math.abs(centerDeltaX),
+      centerDeltaY === 0 ? Number.POSITIVE_INFINITY : 46 / Math.abs(centerDeltaY),
+    );
+    const targetScale = sourceScale;
+    const start = { x: sourceCenter.x + centerDeltaX * sourceScale, y: sourceCenter.y + centerDeltaY * sourceScale };
+    const end = { x: targetCenter.x - centerDeltaX * targetScale, y: targetCenter.y - centerDeltaY * targetScale };
+    const deltaX = end.x - start.x;
+    const deltaY = end.y - start.y;
     skeletons.push({
       id: edge.id,
       type: 'arrow',
-      x: source.position.x + 90,
-      y: source.position.y + 46,
+      x: start.x,
+      y: start.y,
+      width: deltaX || 0.01,
+      height: deltaY || 0.01,
       start: { id: source.id, type: 'rectangle' },
       end: { id: target.id, type: 'rectangle' },
       ...(edge.label ? { label: { text: edge.label, fontSize: 13 } } : {}),
