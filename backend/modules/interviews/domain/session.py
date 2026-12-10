@@ -95,7 +95,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
     if session["status"] in ("COMPLETED", "FINISHING", "EVALUATING"):
         raise DomainError(409, "종료된 면접은 변경할 수 없습니다.")
     action = value["action"]
-    if action == "substep" and (session.get("promptVersion") != PROMPT_VERSION or session["phase"] not in (2, 3)):
+    if action in ("substep", "implemented_review") and (session.get("promptVersion") != PROMPT_VERSION or session["phase"] not in (2, 3)):
         raise DomainError(409, "기능 또는 비기능 요구사항별 진행은 아키텍처와 심화 설계 단계에서만 사용할 수 있습니다.")
     if session["status"] == "EVALUATION_FAILED" and action != "retry":
         raise DomainError(409, "평가 재시도만 가능합니다. 면접 기록은 이미 확정되었습니다.")
@@ -104,7 +104,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
     if operation_count >= MAX_MUTATIONS or not completing and operation_count >= MAX_MUTATIONS - EVALUATION_CALL_RESERVE:
         raise DomainError(429, "이 면접의 변경 요청 한도에 도달했습니다. 면접을 종료해 주세요.")
     elapsed = elapsed_at(session, now)
-    if elapsed >= MAX_DURATION_MS and action not in ("finish", "retry", "phase_review"):
+    if elapsed >= MAX_DURATION_MS and action not in ("finish", "retry", "phase_review", "implemented_review"):
         raise DomainError(409, "60분의 면접 시간이 끝났습니다. 면접을 종료해 주세요.")
     next_session = deepcopy(session)
     next_session["elapsedMs"] = elapsed
@@ -116,7 +116,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
             raise DomainError(409, "재시도할 실패 작업이 없습니다.")
         if job["kind"] == "interview" and next_session["status"] != "ACTIVE":
             raise DomainError(409, "면접 질문을 재시도할 수 없습니다.")
-        if job["kind"] == "interview" and elapsed >= MAX_DURATION_MS:
+        if job["kind"] == "interview" and elapsed >= MAX_DURATION_MS and job.get("reviewPhase") is None:
             raise DomainError(409, "면접 시간이 끝났습니다. 종료 후 평가해 주세요.")
         if job["kind"] == "evaluation" and (next_session["status"] != "EVALUATION_FAILED" or next_session["frozenRevision"] is None):
             raise DomainError(409, "평가 기록이 확정되지 않았습니다.")
@@ -128,12 +128,14 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
             next_session["job"]["reviewPhase"] = job["reviewPhase"]
         if job.get("advanceSubstep") is True:
             next_session["job"]["advanceSubstep"] = True
+        if job.get("reviewExisting") is True:
+            next_session["job"]["reviewExisting"] = True
         next_session["status"] = "EVALUATING" if job["kind"] == "evaluation" else "ACTIVE"
         next_session["activeSince"] = None
     else:
         if next_session["status"] != "ACTIVE":
             raise DomainError(409, "진행 중인 면접이 아닙니다.")
-        if action in ("answer", "phase", "phase_review", "substep") and next_session["job"] is not None:
+        if action in ("answer", "phase", "phase_review", "substep", "implemented_review") and next_session["job"] is not None:
             raise DomainError(409, "AI 작업이 진행 중이거나 재시도가 필요합니다.")
         if action == "answer":
             if sum(turn["role"] == "user" for turn in next_session["turns"]) >= MAX_ANSWERS:
@@ -141,7 +143,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
             _require_call_budget(next_session, "interview")
         if action == "phase" and next_session["phase"] >= len(PHASES) - 1:
             raise DomainError(409, "이미 마지막 면접 단계입니다.")
-        if action in ("phase", "phase_review", "substep"):
+        if action in ("phase", "phase_review", "substep", "implemented_review"):
             _require_call_budget(next_session, "interview")
         _save_document(next_session, value.get("document"), now)
         revision = next_session["revisions"][-1]["id"]
@@ -156,6 +158,11 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
         elif action == "phase_review":
             next_session["job"] = queued_job("interview", now, revision, next_session["phase"])
             next_session["job"]["reviewPhase"] = next_session["phase"]
+            next_session["activeSince"] = None
+        elif action == "implemented_review":
+            next_session["job"] = queued_job("interview", now, revision, next_session["phase"])
+            next_session["job"]["reviewPhase"] = next_session["phase"]
+            next_session["job"]["reviewExisting"] = True
             next_session["activeSince"] = None
         elif action == "substep":
             next_session["job"] = queued_job("interview", now, revision, next_session["phase"])

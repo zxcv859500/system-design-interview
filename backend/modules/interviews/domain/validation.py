@@ -66,7 +66,7 @@ def validate_mutation(value: Any) -> dict:
     elif action == "answer":
         required.add("text")
         optional.add("document")
-    elif action in ("phase", "phase_review", "substep", "finish"):
+    elif action in ("phase", "phase_review", "substep", "implemented_review", "finish"):
         optional.add("document")
     elif action != "retry":
         invalid()

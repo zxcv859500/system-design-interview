@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from hashlib import sha256
 
-from .session import PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION
+from .session import PHASES, PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION
 from .validation import js_stringify, utf16_len
 
 COMPACTION_TRIGGER_CHARS = 24_000
@@ -135,7 +135,27 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
         raise ValueError("Missing current context revision")
     memory = _valid_memory(session) if use_memory and not evaluating else None
     turns = session["turns"][memory["throughTurnCount"]:] if memory else session["turns"]
+    prior_phase_context = None
+    prior_phase_revision = None
+    if job.get("reviewExisting") is True:
+        phase = job.get("phase")
+        if type(phase) is int and phase in (2, 3):
+            prior_phase = phase - 1
+            prior_phase_turns = [turn for turn in session["turns"] if turn["phase"] == prior_phase][-6:]
+            selected_turn_ids = {turn["id"] for turn in turns} | {turn["id"] for turn in prior_phase_turns}
+            turns = [turn for turn in session["turns"] if turn["id"] in selected_turn_ids]
+            phase_entry = next((turn for turn in session["turns"]
+                                if turn["phase"] == phase and turn["role"] == "assistant"), None)
+            if phase_entry is not None:
+                prior_phase_revision = phase_entry["revision"]
+            prior_phase_context = {
+                "previousPhase": {"index": prior_phase, "name": PHASES[prior_phase]},
+                "recentTurnIds": [turn["id"] for turn in prior_phase_turns],
+                "sketchbookAtCurrentPhaseEntryRevision": prior_phase_revision,
+            }
     ids = {turn["revision"] for turn in turns if turn["role"] == "user"} | {current}
+    if prior_phase_revision is not None:
+        ids.add(prior_phase_revision)
     revisions = _revisions(session, ids)
     if session.get("promptVersion") in (PREVIOUS_PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION, PROMPT_VERSION):
         revisions = _deduplicate_revisions(revisions, current)
@@ -154,6 +174,8 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
             "throughTurnId": memory["throughTurnId"],
             "summary": deepcopy(memory["summary"]),
         }
+    if prior_phase_context:
+        records["existingImplementationSources"] = prior_phase_context
     return records
 
 
