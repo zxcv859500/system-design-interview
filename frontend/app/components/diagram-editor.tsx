@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useRef, useState } from 'react';
-import { AlertTriangle, LoaderCircle } from 'lucide-react';
+import { AlertTriangle, Info, LoaderCircle } from 'lucide-react';
 import type { BinaryFiles, ExcalidrawInitialDataState, ExcalidrawProps } from '@excalidraw/excalidraw/types';
 import type { ExcalidrawElementSkeleton } from '@excalidraw/excalidraw/data/transform';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
@@ -14,6 +14,7 @@ const ExcalidrawCanvas = dynamic(
 );
 
 const MAX_DRAWING_LENGTH = 120_000;
+const DRAWING_WARNING_LENGTH = Math.floor(MAX_DRAWING_LENGTH * 0.8);
 
 function serializeScene(elements: readonly ExcalidrawElement[], files: BinaryFiles): string {
   const visibleElements = elements.filter(element => !element.isDeleted);
@@ -87,6 +88,7 @@ async function legacyScene(document: Workspace): Promise<ExcalidrawInitialDataSt
 
 export default function DiagramEditor({ document, onChange, readOnly = false, phase }: { document: Workspace; onChange: (document: Workspace) => void; readOnly?: boolean; phase?: number }) {
   const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
   const documentRef = useRef(document);
   const onChangeRef = useRef(onChange);
   const lastSceneRef = useRef<string | null>(null);
@@ -114,14 +116,17 @@ export default function DiagramEditor({ document, onChange, readOnly = false, ph
     documentRef.current = next;
     onChangeRef.current(next);
     if (drawing.length > MAX_DRAWING_LENGTH) {
-      setError('스케치가 저장 한도를 넘었습니다. 그림을 단순화하거나 붙여 넣은 이미지를 줄여 주세요.');
+      setError('스케치 데이터가 저장 한도(120,000자)를 넘었습니다. 이 상태는 저장되지 않으니 그림을 단순화하거나 붙여 넣은 이미지를 줄여 주세요.');
+      setWarning('');
       return;
     }
     setError('');
+    setWarning(drawing.length >= DRAWING_WARNING_LENGTH ? '스케치 데이터가 저장 한도의 80%를 넘었습니다. 붙여 넣은 이미지를 줄이거나 불필요한 요소를 정리해 주세요.' : '');
   }, [readOnly]);
 
   return <div className="diagram-editor">
     {error && <p className="error-text canvas-error" role="alert"><AlertTriangle size={15} /> {error}</p>}
+    {warning && <p className="canvas-size-warning" role="status"><Info size={15} /> {warning}</p>}
     <div className="excalidraw-board">
       <ExcalidrawCanvas
         initialData={initialData}

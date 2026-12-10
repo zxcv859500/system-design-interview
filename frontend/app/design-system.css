@@ -251,6 +251,7 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
 .excalidraw-board .excalidraw { height: 100%; width: 100%; font-family: inherit; }
 .sketch-loading { display: flex; align-items: center; justify-content: center; gap: 10px; height: 100%; color: var(--muted); font-size: 13px; }
 .canvas-error { display: flex; align-items: center; gap: 7px; padding: 9px 13px; margin: 0; background: #fff8f7; font-size: 11px; }
+.canvas-size-warning { display: flex; align-items: center; gap: 7px; padding: 9px 13px; margin: 0; border-bottom: 1px solid #f1dfbd; background: #fff8e8; color: #805b19; font-size: 11px; line-height: 1.6; }
 .diagram-editor>.canvas-help { padding: 10px 12px; border-top: 1px solid var(--line); background: #fff; color: var(--muted); font-size: 10px; line-height: 1.7; }
 @media (max-width: 800px) { .excalidraw-board { height: 500px; min-height: 460px; } }
 @media (max-width: 600px) { .excalidraw-board { height: 430px; min-height: 400px; } }
