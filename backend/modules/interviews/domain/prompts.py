@@ -4,7 +4,8 @@ from .context import (COMPACTION_SCHEMA, PHASE_REVIEW_COMPACTION_SCHEMA,
                       PHASE_REVIEW_SCHEMA, context_records)
 from .prompt_assets import PromptAssets
 from .report import REPORT_SCHEMA
-from .session import CRITERIA, LEGACY_PROMPT_VERSION, PHASES, PROMPT_VERSION, WEIGHTS
+from .session import (CRITERIA, LEGACY_PROMPT_VERSION, PROMPT_VERSION, WEIGHTS,
+                      iterative_phase_indices, phases_for_prompt)
 from .validation import js_stringify, utf16_len
 
 INPUT_LIMIT = 180_000
@@ -17,9 +18,10 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
     if problem and (problem["id"] != session["problemId"] or problem["version"] != session["problemVersion"]):
         problem = None
     phase = job.get("phase") if job else None
-    if not job or not problem or type(phase) is not int or not 0 <= phase < len(PHASES):
-        raise ProviderError("INVALID_SESSION", "면접 상태를 확인할 수 없습니다. 새로고침 후 다시 시도해 주세요.")
     prompt_version = session.get("promptVersion")
+    phases = phases_for_prompt(prompt_version)
+    if not job or not problem or type(phase) is not int or not 0 <= phase < len(phases):
+        raise ProviderError("INVALID_SESSION", "면접 상태를 확인할 수 없습니다. 새로고침 후 다시 시도해 주세요.")
     legacy_prompt = prompt_version == LEGACY_PROMPT_VERSION
     evaluating = job["kind"] == "evaluation"
     phase_review = job.get("reviewPhase") is not None
@@ -29,12 +31,12 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
         raise ProviderError("INVALID_SESSION", "진행할 세부 면접 단계를 확인할 수 없습니다.")
     if "reviewExisting" in job and type(job["reviewExisting"]) is not bool:
         raise ProviderError("INVALID_SESSION", "기존 설계 검토 상태를 확인할 수 없습니다.")
-    if advance_substep and (phase not in (2, 3) or prompt_version != PROMPT_VERSION
+    if advance_substep and (phase not in iterative_phase_indices(prompt_version)
                             or evaluating or phase_review or review_existing):
         raise ProviderError("INVALID_SESSION", "진행할 세부 면접 단계를 확인할 수 없습니다.")
     if phase_review and (type(job.get("reviewPhase")) is not int or job["reviewPhase"] != phase):
         raise ProviderError("INVALID_SESSION", "검토할 면접 단계를 확인할 수 없습니다.")
-    if review_existing and (phase not in (2, 3) or prompt_version != PROMPT_VERSION
+    if review_existing and (phase not in iterative_phase_indices(prompt_version)
                             or evaluating or not phase_review):
         raise ProviderError("INVALID_SESSION", "기존 설계 검토 상태를 확인할 수 없습니다.")
     current_revision = session["frozenRevision"] if evaluating else job["revision"]
@@ -48,13 +50,13 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
     trusted = {
         "problem": problem,
         "promptVersion": session["promptVersion"],
-        "phase": {"index": phase, "name": PHASES[phase]},
+        "phase": {"index": phase, "name": phases[phase]},
         "remainingMs": max(0, 60 * 60_000 - session["elapsedMs"]),
     }
     if advance_substep:
-        trusted["advanceSubstep"] = {"phase": phase, "name": PHASES[phase]}
+        trusted["advanceSubstep"] = {"phase": phase, "name": phases[phase]}
     if review_existing:
-        trusted["existingImplementationReview"] = {"phase": phase, "name": PHASES[phase]}
+        trusted["existingImplementationReview"] = {"phase": phase, "name": phases[phase]}
     if evaluating:
         rubric = prompt_assets["rubric"]
         trusted["rubric"] = [{"criterion": criterion, "weight": WEIGHTS[criterion], "focus": rubric[index]}
@@ -66,7 +68,7 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
             raise ProviderError("INVALID_SESSION", "면접 문제 조건을 찾을 수 없습니다.")
         trusted["clarifications"] = private_problem["clarifications"]
         if phase_review:
-            trusted["phaseReview"] = {"index": phase, "name": PHASES[phase]}
+            trusted["phaseReview"] = {"index": phase, "name": phases[phase]}
     instructions = (prompt_assets["evaluator"] if evaluating else
                     prompt_assets["phase_review"] if phase_review else prompt_assets["interviewer"])
     instructions += "\n\n서버가 제공한 문제와 상태:\n" + js_stringify(trusted)

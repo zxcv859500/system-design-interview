@@ -224,6 +224,7 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
 .interview-clock>span { color: var(--muted); }
 .time-low strong { color: #b54708; }
 .interview-phases { padding: 24px 0 20px; }
+.interview-phases-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .interview-phases li { border-color: #e2e7eb; color: var(--muted); font-size: 12px; }
 .interview-phases li.current { border-color: var(--teal); color: var(--teal-dark); }
 .interview-phases li.done { border-color: #9ed4c9; color: #438b7f; }
@@ -403,6 +404,7 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
   .room-bottom>span { max-width: none; }
 }
 @media (max-width: 600px) {
+  .interview-phases-7 { grid-template-columns: repeat(7, minmax(84px, 1fr)); overflow-x: auto; padding-bottom: 14px; }
   .site-header { height: 64px; }
   .header-inner { padding: 0 16px; gap: 14px; }
   .brand { font-size: 15px; }

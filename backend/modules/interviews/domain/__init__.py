@@ -10,6 +10,8 @@ from .session import (
     MAX_REVISIONS,
     PHASES,
     PROMPT_VERSION,
+    V5_PHASES,
+    V5_PROMPT_VERSION,
     WEIGHTS,
     canonical,
     create_session,
@@ -22,8 +24,8 @@ from .session import (
 
 __all__ = [
     "CRITERIA", "EVALUATION_CALL_RESERVE", "MAX_ANSWERS", "MAX_DURATION_MS",
-    "MAX_MODEL_CALLS", "MAX_MUTATIONS", "MAX_REVISIONS", "PHASES",
-    "PROMPT_VERSION", "WEIGHTS", "DomainError", "ProviderError", "canonical",
+    "MAX_MODEL_CALLS", "MAX_MUTATIONS", "MAX_REVISIONS", "PHASES", "V5_PHASES",
+    "PROMPT_VERSION", "V5_PROMPT_VERSION", "WEIGHTS", "DomainError", "ProviderError", "canonical",
     "create_session", "elapsed_at", "empty_workspace", "mutate_session",
     "payload_hash", "queued_job",
 ]

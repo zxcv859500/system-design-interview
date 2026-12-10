@@ -10,7 +10,8 @@ from .domain.context import COMPACTION_OUTPUT_LIMIT
 from .domain.prompt_assets import PromptAssets
 from .domain.prompts import INTERVIEW_OUTPUT_LIMIT, build_response_request
 from .domain.report import REPORT_OUTPUT_LIMIT
-from .domain.session import LEGACY_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION
+from .domain.session import (LEGACY_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROMPT_VERSION,
+                             V3_PROMPT_VERSION, V4_PROMPT_VERSION, V5_PROMPT_VERSION)
 
 _PROMPT_ROOT = Path(__file__).parent / "domain" / "prompt_templates" / "ko"
 _PROMPT_DIRECTORIES = {
@@ -18,6 +19,7 @@ _PROMPT_DIRECTORIES = {
     PREVIOUS_PROMPT_VERSION: PREVIOUS_PROMPT_VERSION,
     V3_PROMPT_VERSION: V3_PROMPT_VERSION,
     V4_PROMPT_VERSION: V4_PROMPT_VERSION,
+    V5_PROMPT_VERSION: V5_PROMPT_VERSION,
     PROMPT_VERSION: PROMPT_VERSION,
 }
 

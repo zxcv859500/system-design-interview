@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import { useCallback, useRef, useState } from 'react';
 import { AlertTriangle, LoaderCircle } from 'lucide-react';
-import type { BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState, ExcalidrawProps } from '@excalidraw/excalidraw/types';
+import type { BinaryFiles, ExcalidrawInitialDataState, ExcalidrawProps } from '@excalidraw/excalidraw/types';
 import type { ExcalidrawElementSkeleton } from '@excalidraw/excalidraw/data/transform';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { Workspace } from '@/lib/types';
@@ -85,7 +85,7 @@ async function legacyScene(document: Workspace): Promise<ExcalidrawInitialDataSt
   return { elements: convertToExcalidrawElements(skeletons, { regenerateIds: false }), scrollToContent: true };
 }
 
-export default function DiagramEditor({ document, onChange, readOnly = false }: { document: Workspace; onChange: (document: Workspace) => void; readOnly?: boolean }) {
+export default function DiagramEditor({ document, onChange, readOnly = false, phase }: { document: Workspace; onChange: (document: Workspace) => void; readOnly?: boolean; phase?: number }) {
   const [error, setError] = useState('');
   const documentRef = useRef(document);
   const onChangeRef = useRef(onChange);
@@ -136,6 +136,6 @@ export default function DiagramEditor({ document, onChange, readOnly = false }: 
         name="설계면접 스케치"
       />
     </div>
-    <p className="canvas-help">도형·화살표·텍스트·자유 그리기로 설계를 표현하세요. Ctrl/⌘+Z로 되돌리고, 선택 후 Delete로 지울 수 있습니다. 답변·피드백 요청 시 현재 스케치가 함께 저장됩니다.</p>
+    <p className="canvas-help">{phase===0 ? '요구사항 단계: 텍스트 도구(T)로 기능 요구사항과 우선순위, 비기능 목표, 미정 조건을 이 캔버스에 직접 적어 주세요. 나중에 다시 수정할 수 있습니다.' : '도형·화살표·텍스트·자유 그리기로 설계를 표현하세요. Ctrl/⌘+Z로 되돌리고, 선택 후 Delete로 지울 수 있습니다.'} 답변·피드백 요청 시 현재 스케치가 함께 저장됩니다.</p>
   </div>;
 }

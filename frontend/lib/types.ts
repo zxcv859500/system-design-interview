@@ -1,7 +1,29 @@
 import type { Problem } from './problem-types';
 
-export const PHASES = ['요구사항', '규모 추정', '아키텍처', '심화 설계', '마무리'] as const;
-export const PROMPT_VERSION = 'interview-ko-v5';
+export const V5_PROMPT_VERSION = 'interview-ko-v5';
+export const PROMPT_VERSION = 'interview-ko-v6';
+export const V5_PHASES = ['요구사항', '규모 추정', '아키텍처', '심화 설계', '마무리'] as const;
+export const PHASES = ['요구사항', '규모 추정', 'Core Entities', 'API Design', '아키텍처', '심화 설계', '마무리'] as const;
+export function phaseNamesForPrompt(promptVersion: string) {
+  return promptVersion === PROMPT_VERSION ? PHASES : V5_PHASES;
+}
+export function isIterativePhase(promptVersion: string, phase: number) {
+  return promptVersion === PROMPT_VERSION ? phase === 4 || phase === 5
+    : promptVersion === V5_PROMPT_VERSION && (phase === 2 || phase === 3);
+}
+export function substepNameForPhase(promptVersion: string, phase: number) {
+  if (!isIterativePhase(promptVersion, phase)) return '';
+  return (promptVersion === PROMPT_VERSION ? phase === 4 : phase === 2) ? '기능' : 'NFR';
+}
+export function workspaceTabForPhase(promptVersion: string, phase: number): 'diagram'|'notes'|'api'|'data' {
+  if (promptVersion !== PROMPT_VERSION) {
+    return phase === 1 || phase === 4 ? 'notes' : 'diagram';
+  }
+  if (phase === 1 || phase === 6) return 'notes';
+  if (phase === 2) return 'data';
+  if (phase === 3) return 'api';
+  return 'diagram';
+}
 export const CRITERIA = ['requirements','capacity','architecture','data_consistency','reliability','tradeoffs'] as const;
 export type Criterion = typeof CRITERIA[number];
 export const WEIGHTS: Record<Criterion, number> = {requirements:15,capacity:10,architecture:25,data_consistency:20,reliability:20,tradeoffs:10};

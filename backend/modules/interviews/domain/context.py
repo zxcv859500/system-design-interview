@@ -4,7 +4,8 @@ from __future__ import annotations
 from copy import deepcopy
 from hashlib import sha256
 
-from .session import PHASES, PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION
+from .session import (PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION,
+                      V5_PROMPT_VERSION, iterative_phase_indices, phases_for_prompt)
 from .validation import js_stringify, parse_json, utf16_len
 
 COMPACTION_TRIGGER_CHARS = 24_000
@@ -201,8 +202,10 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
     prior_phase_revision = None
     if job.get("reviewExisting") is True:
         phase = job.get("phase")
-        if type(phase) is int and phase in (2, 3):
+        prompt_version = session.get("promptVersion")
+        if type(phase) is int and phase in iterative_phase_indices(prompt_version):
             prior_phase = phase - 1
+            phases = phases_for_prompt(prompt_version)
             prior_phase_turns = [turn for turn in session["turns"] if turn["phase"] == prior_phase][-6:]
             selected_turn_ids = {turn["id"] for turn in turns} | {turn["id"] for turn in prior_phase_turns}
             turns = [turn for turn in session["turns"] if turn["id"] in selected_turn_ids]
@@ -211,7 +214,7 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
             if phase_entry is not None:
                 prior_phase_revision = phase_entry["revision"]
             prior_phase_context = {
-                "previousPhase": {"index": prior_phase, "name": PHASES[prior_phase]},
+                "previousPhase": {"index": prior_phase, "name": phases[prior_phase]},
                 "recentTurnIds": [turn["id"] for turn in prior_phase_turns],
                 "sketchbookAtCurrentPhaseEntryRevision": prior_phase_revision,
             }
@@ -219,7 +222,7 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
     if prior_phase_revision is not None:
         ids.add(prior_phase_revision)
     revisions = _revisions(session, ids)
-    if session.get("promptVersion") in (PREVIOUS_PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION, PROMPT_VERSION):
+    if session.get("promptVersion") in (PREVIOUS_PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION, V5_PROMPT_VERSION, PROMPT_VERSION):
         revisions = _deduplicate_revisions(revisions, current)
     revisions = _context_revisions(revisions)
     if evaluating and any(revision["id"] > current for revision in revisions):

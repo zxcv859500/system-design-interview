@@ -8,20 +8,34 @@ from uuid import uuid4
 
 from .validation import DomainError, js_stringify, validate_mutation
 
-PHASES = ["요구사항", "규모 추정", "아키텍처", "심화 설계", "마무리"]
+V5_PHASES = ["요구사항", "규모 추정", "아키텍처", "심화 설계", "마무리"]
+PHASES = ["요구사항", "규모 추정", "Core Entities", "API Design", "아키텍처", "심화 설계", "마무리"]
 CRITERIA = ["requirements", "capacity", "architecture", "data_consistency", "reliability", "tradeoffs"]
 WEIGHTS = {"requirements": 15, "capacity": 10, "architecture": 25, "data_consistency": 20, "reliability": 20, "tradeoffs": 10}
 LEGACY_PROMPT_VERSION = "interview-ko-v1"
 PREVIOUS_PROMPT_VERSION = "interview-ko-v2"
 V3_PROMPT_VERSION = "interview-ko-v3"
 V4_PROMPT_VERSION = "interview-ko-v4"
-PROMPT_VERSION = "interview-ko-v5"
+V5_PROMPT_VERSION = "interview-ko-v5"
+PROMPT_VERSION = "interview-ko-v6"
 MAX_DURATION_MS = 60 * 60 * 1_000
 MAX_ANSWERS = 30
 MAX_REVISIONS = 100
 MAX_MODEL_CALLS = 42
 EVALUATION_CALL_RESERVE = 3
 MAX_MUTATIONS = 500
+
+
+def phases_for_prompt(prompt_version: str | None) -> list[str]:
+    return PHASES if prompt_version == PROMPT_VERSION else V5_PHASES
+
+
+def iterative_phase_indices(prompt_version: str | None) -> tuple[int, ...]:
+    if prompt_version == PROMPT_VERSION:
+        return (4, 5)
+    if prompt_version == V5_PROMPT_VERSION:
+        return (2, 3)
+    return ()
 
 
 def empty_workspace() -> dict:
@@ -48,7 +62,7 @@ def create_session(id: str, owner: str, problem: dict, now: int | float, *, mode
         "version": 0, "createdAt": now, "updatedAt": now, "status": "ACTIVE", "phase": 0, "elapsedMs": 0, "activeSince": now,
         "revisions": [{"id": 0, "at": now, "document": empty_workspace()}],
         "turns": [{"id": str(uuid4()), "role": "assistant", "at": now, "revision": 0, "phase": 0,
-                   "text": f"안녕하세요. 한국어 시스템 설계 모의 면접을 시작하겠습니다.\n\n{problem['prompt']}\n\n먼저 요구사항과 범위를 정리해 주세요. 필요한 조건은 질문하셔도 됩니다."}],
+            "text": f"안녕하세요. 한국어 시스템 설계 모의 면접을 시작하겠습니다.\n\n{problem['prompt']}\n\n먼저 요구사항을 확인하겠습니다. 질문으로 조건을 좁힌 뒤, 설계 캔버스의 텍스트 도구(T)로 기능 요구사항과 우선순위, 비기능 목표, 미정 조건을 직접 정리해 주세요."}],
         "job": None, "report": None, "frozenRevision": None, "operations": {},
         "usage": {"inputTokens": 0, "outputTokens": 0, "calls": 0},
     }
@@ -95,8 +109,9 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
     if session["status"] in ("COMPLETED", "FINISHING", "EVALUATING"):
         raise DomainError(409, "종료된 면접은 변경할 수 없습니다.")
     action = value["action"]
-    if action in ("substep", "implemented_review") and (session.get("promptVersion") != PROMPT_VERSION or session["phase"] not in (2, 3)):
-        raise DomainError(409, "기능 또는 비기능 요구사항별 진행은 아키텍처와 심화 설계 단계에서만 사용할 수 있습니다.")
+    prompt_version = session.get("promptVersion")
+    if action in ("substep", "implemented_review") and session["phase"] not in iterative_phase_indices(prompt_version):
+        raise DomainError(409, "기능 또는 비기능 요구사항별 진행은 HLD와 Deep Dive 단계에서만 사용할 수 있습니다.")
     if session["status"] == "EVALUATION_FAILED" and action != "retry":
         raise DomainError(409, "평가 재시도만 가능합니다. 면접 기록은 이미 확정되었습니다.")
     operation_count = len(session["operations"])
@@ -141,7 +156,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
             if sum(turn["role"] == "user" for turn in next_session["turns"]) >= MAX_ANSWERS:
                 raise DomainError(409, "답변 30개를 모두 사용했습니다. 면접을 종료해 주세요.")
             _require_call_budget(next_session, "interview")
-        if action == "phase" and next_session["phase"] >= len(PHASES) - 1:
+        if action == "phase" and next_session["phase"] >= len(phases_for_prompt(prompt_version)) - 1:
             raise DomainError(409, "이미 마지막 면접 단계입니다.")
         if action in ("phase", "phase_review", "substep", "implemented_review"):
             _require_call_budget(next_session, "interview")

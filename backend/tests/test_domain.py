@@ -42,7 +42,7 @@ class DomainTests(unittest.TestCase):
         for problem in list_public_problems():
             session = fresh(problem["id"])
             self.assertEqual(session["problemVersion"], "1.0.0")
-            self.assertEqual(session["promptVersion"], "interview-ko-v5")
+            self.assertEqual(session["promptVersion"], "interview-ko-v6")
             self.assertEqual(session["version"], 0)
             self.assertEqual(session["turns"][0]["role"], "assistant")
             self.assertEqual(get_private_problem(problem["id"])["problem_version"], session["problemVersion"])
