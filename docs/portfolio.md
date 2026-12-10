@@ -4,7 +4,7 @@
 
 이 프로젝트에서 다룬 핵심은 **긴 대화의 맥락을 줄이면서도 평가 근거를 잃지 않는 방법**, **확률적으로 생성되는 AI 응답을 일관된 서비스 상태에 연결하는 방법**, **서로 다른 모델 제공자를 동일한 면접 흐름으로 사용하는 방법**이다.
 
-HackerRank나 Hello Interview와 제휴한 서비스가 아니며, 문제의 조건과 설계 기준은 학습용 가정이다. 채용 판정 도구가 아닌 개인 학습 서비스로 설계했다. 문제 주제 목록은 [Hello Interview의 공개 시스템 디자인 문제 분석](https://www.hellointerview.com/learn/system-design/problem-breakdowns)을 참고했으며, 앱에 담긴 한국어 지문과 수치·범위·서버 전용 조건은 별도로 작성했다.
+HackerRank나 Hello Interview와 제휴한 서비스가 아니며, 문제의 조건과 설계 기준은 학습용 가정이다. 채용 판정 도구가 아닌 개인 학습 서비스로 설계했다. 문제 주제 목록은 [Hello Interview의 공개 시스템 디자인 문제 분석](https://www.hellointerview.com/learn/system-design/in-a-hurry/problem-breakdowns)을 참고했으며, 앱에 담긴 한국어 지문과 수치·범위·서버 전용 조건은 별도로 작성했다. 면접 진행 흐름의 비교는 [면접 진행 스펙 비교](interview-flow-spec.md)를 참고한다.
 
 ## 해결하려는 문제
 
