@@ -114,7 +114,7 @@ export default function DiagramEditor({ document, onChange, readOnly = false }: 
         viewModeEnabled={readOnly}
         theme="light"
         langCode="ko-KR"
-        gridModeEnabled
+        gridModeEnabled={false}
         objectsSnapModeEnabled
         autoFocus={false}
         name="설계면접 스케치"
