@@ -1,6 +1,7 @@
 import type { Problem } from './problem-types';
 
 export const PHASES = ['요구사항', '규모 추정', '아키텍처', '심화 설계', '마무리'] as const;
+export const PROMPT_VERSION = 'interview-ko-v5';
 export const CRITERIA = ['requirements','capacity','architecture','data_consistency','reliability','tradeoffs'] as const;
 export type Criterion = typeof CRITERIA[number];
 export const WEIGHTS: Record<Criterion, number> = {requirements:15,capacity:10,architecture:25,data_consistency:20,reliability:20,tradeoffs:10};
@@ -17,9 +18,9 @@ export type ModelSelection = {provider:ModelProvider;id:string;name?:string};
 export type ProviderModel = {id:string;name:string};
 export type ModelConnection = {id:ModelProvider;name:string;connected:boolean;models:ProviderModel[];error?:string};
 export type ModelCatalog = {canManage:boolean;defaultModel:ModelSelection|null;preferredModel?:ModelSelection|null;providers:ModelConnection[]};
-export type Job = {id:string;kind:'interview'|'evaluation';status:'queued'|'running'|'failed';revision:number;phase:number;reviewPhase?:number;responseId?:string;createdAt:number;leaseUntil:number;attempt:number;error?:string;partial?:string;compacting?:boolean};
+export type Job = {id:string;kind:'interview'|'evaluation';status:'queued'|'running'|'failed';revision:number;phase:number;reviewPhase?:number;advanceSubstep?:boolean;responseId?:string;createdAt:number;leaseUntil:number;attempt:number;error?:string;partial?:string;compacting?:boolean};
 export type Session = {id:string;owner:string;problemId:string;problemVersion:string;promptVersion:string;version:number;createdAt:number;updatedAt:number;status:'ACTIVE'|'FINISHING'|'EVALUATING'|'COMPLETED'|'EVALUATION_FAILED';phase:number;elapsedMs:number;activeSince:number|null;revisions:Revision[];turns:Turn[];job:Job|null;report:Report|null;frozenRevision:number|null;operations:Record<string,{hash:string}>;usage:{inputTokens:number;outputTokens:number;calls:number};};
 export type ContextStatus = {compactions:number;summarizedTurns:number;beforeChars:number;afterChars:number};
 export type SessionView = Omit<Session,'owner'|'operations'|'job'> & {job:Omit<Job,'responseId'|'leaseUntil'>|null;serverNow:number;context?:ContextStatus;model?:ModelSelection;problem?:Problem};
-export type Mutation = {requestId:string;version:number;action:'save'|'answer'|'phase'|'phase_review'|'finish'|'retry';document?:Workspace;text?:string};
+export type Mutation = {requestId:string;version:number;action:'save'|'answer'|'phase'|'phase_review'|'substep'|'finish'|'retry';document?:Workspace;text?:string};
 export const emptyWorkspace = ():Workspace => ({notes:'',api:'',data:'',nodes:[],edges:[]});

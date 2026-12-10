@@ -35,7 +35,7 @@ def reply(text="다음으로 데이터 모델을 설명해 주세요.", **extra)
 
 class RequestTests(unittest.TestCase):
     def test_versioned_prompt_assets_supply_each_request_policy_rubric_and_compaction(self):
-        for version in ("interview-ko-v1", "interview-ko-v2", "interview-ko-v3", "interview-ko-v4"):
+        for version in ("interview-ko-v1", "interview-ko-v2", "interview-ko-v3", "interview-ko-v4", "interview-ko-v5"):
             with self.subTest(version=version):
                 assets = get_prompt_assets(version)
                 state = session()

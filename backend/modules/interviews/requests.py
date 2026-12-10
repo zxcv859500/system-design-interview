@@ -10,13 +10,14 @@ from .domain.context import COMPACTION_OUTPUT_LIMIT
 from .domain.prompt_assets import PromptAssets
 from .domain.prompts import INTERVIEW_OUTPUT_LIMIT, build_response_request
 from .domain.report import REPORT_OUTPUT_LIMIT
-from .domain.session import LEGACY_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION
+from .domain.session import LEGACY_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION
 
 _PROMPT_ROOT = Path(__file__).parent / "domain" / "prompt_templates" / "ko"
 _PROMPT_DIRECTORIES = {
     LEGACY_PROMPT_VERSION: LEGACY_PROMPT_VERSION,
     PREVIOUS_PROMPT_VERSION: PREVIOUS_PROMPT_VERSION,
     V3_PROMPT_VERSION: V3_PROMPT_VERSION,
+    V4_PROMPT_VERSION: V4_PROMPT_VERSION,
     PROMPT_VERSION: PROMPT_VERSION,
 }
 
@@ -49,8 +50,8 @@ def _load_prompt_assets(directory_name: str) -> PromptAssets:
 
 def get_prompt_assets(prompt_version: str | None) -> PromptAssets:
     """Return the pinned prompt bundle, using v4 for unknown stored versions."""
-    directory_name = (_PROMPT_DIRECTORIES.get(prompt_version, PROMPT_VERSION)
-                      if isinstance(prompt_version, str) else PROMPT_VERSION)
+    directory_name = (_PROMPT_DIRECTORIES.get(prompt_version, V4_PROMPT_VERSION)
+                      if isinstance(prompt_version, str) else V4_PROMPT_VERSION)
     return _load_prompt_assets(directory_name)
 
 
