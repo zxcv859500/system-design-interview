@@ -4,7 +4,6 @@ import { usePathname } from 'next/navigation';
 import { ArrowUpRight, Check, LoaderCircle, Network, LogIn } from 'lucide-react';
 import type { ReactNode } from 'react';
 import PlanConnection from './plan-connection';
-import ServerModels from './server-models';
 import { AccountControls, AuthScreen, useServerAuth } from './server-auth';
 
 export type { Problem } from '@/lib/problem-types';
@@ -29,7 +28,7 @@ function ShellContent({ children, wide = false, dirty = false }: { children: Rea
       <span className="header-label"><span className="status-dot" /> 한국어 AI 모의면접</span>
       <AccountControls dirty={dirty} />
     </div></header>
-    {authenticated ? <ServerModels><PlanConnection><main className={wide ? 'page-container page-wide' : 'page-container'}>{children}</main></PlanConnection></ServerModels> : <main className="page-container"><AuthScreen /></main>}
+    {authenticated ? <PlanConnection><main className={wide ? 'page-container page-wide' : 'page-container'}>{children}</main></PlanConnection> : <main className="page-container"><AuthScreen /></main>}
     {!wide && <footer className="site-footer"><span>좋은 설계는, 좋은 질문에서 시작됩니다.</span><span>설계면접 © {new Date().getFullYear()}</span></footer>}
   </div>;
 }

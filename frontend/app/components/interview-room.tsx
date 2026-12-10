@@ -7,7 +7,7 @@ import { randomBrowserId } from '@/lib/browser-id';
 import DiagramEditor from './diagram-editor';
 import InterviewReport from './report';
 import { PlanUsageRecovery } from './plan-connection';
-import { modelLabel } from './server-models';
+import { modelLabel, useServerModels } from './server-models';
 import { ApiError, AuthNotice, Loading, Shell, api, clockText, statusLabels } from './shared';
 import { useSessionProblem } from './problem-catalog';
 import { useServerAuth } from './server-auth';
@@ -18,6 +18,7 @@ const tabs:{id:WorkspaceTab;label:string;icon:typeof Network}[]=[{id:'diagram',l
 
 export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnly?:boolean}) {
   const [session,setSession]=useState<SessionView|null>(null);
+  const {state:modelState,refresh:refreshModels}=useServerModels();
   const problem=useSessionProblem(session);
   const {state:authState}=useServerAuth();
   const authenticated=authState.kind==='hosted' || authState.kind==='ready' && !!authState.session.user;
@@ -35,6 +36,8 @@ export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnl
   const [error,setError]=useState('');
   const [auth,setAuth]=useState(false);
   const [missing,setMissing]=useState(false);
+  const [providerBlocked,setProviderBlocked]=useState(false);
+  const [providerBlockMessage,setProviderBlockMessage]=useState('');
   const [pollError,setPollError]=useState(false);
   const [uncertain,setUncertain]=useState<PendingRequest|null>(null);
   const [confirmFinish,setConfirmFinish]=useState(false);
@@ -47,6 +50,7 @@ export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnl
   },[session?.phase,session?.promptVersion]);
 
   const accept=useCallback((incoming:SessionView,committed?:PendingRequest)=>{
+    setProviderBlocked(false);setProviderBlockMessage('');
     if(committed?.mutation.document) savedEdit.current=Math.max(savedEdit.current,committed.edit);
     if(!latest.current || incoming.version>=latest.current.version) {
       latest.current=incoming;
@@ -66,6 +70,7 @@ export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnl
     catch(e) {
       if(e instanceof ApiError && e.status===401) setAuth(true);
       else if(e instanceof ApiError && e.status===404) setMissing(true);
+      else if(e instanceof ApiError && /PROVIDER_AUTH_REQUIRED|MODEL_UNAVAILABLE|연결된 모델이 없습니다/.test(e.message)) {setProviderBlocked(true);setProviderBlockMessage(e.message);setError('');}
       else if(quiet) setPollError(true);
       else setError('면접을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
     }
@@ -97,6 +102,7 @@ export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnl
       if((request.mutation.action==='answer' && draftRef.current.trim()===request.mutation.text) || request.mutation.action==='finish') {setDraft('');draftRef.current='';}
     } catch(e) {
       if(e instanceof ApiError && e.status===401) {setAuth(true);setUncertain(request);}
+      else if(e instanceof ApiError && /PROVIDER_AUTH_REQUIRED|MODEL_UNAVAILABLE|연결된 모델이 없습니다/.test(e.message)) {setProviderBlocked(true);setProviderBlockMessage(e.message);setError('');setUncertain(null);}
       else if(e instanceof ApiError && e.status===409) {setUncertain(null);await load(true);setError(`${e.message} 작성 중인 내용은 그대로 유지했습니다.`);}
       else if(!(e instanceof ApiError) || e.status>=500) {setUncertain(request);setError('요청 결과를 확인하지 못했습니다. 작성한 내용은 유지됩니다. 같은 요청을 다시 확인해 주세요.');}
       else {setUncertain(null);setError(e.message);await load(true);}
@@ -112,6 +118,9 @@ export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnl
 
   if(auth) return <Shell><AuthNotice />{dirty && <p className="muted">현재 화면의 작성 내용은 유지되어 있습니다.</p>}</Shell>;
   if(missing) return <Shell><div className="empty-state"><h1>이 면접을 찾을 수 없습니다.</h1><p>삭제되었거나 접근할 수 없는 기록입니다.</p><a className="button button-primary" href="/history">내 기록으로 돌아가기</a></div></Shell>;
+  const availableSessionModel = modelState.kind==='hosted' || modelState.kind==='ready' && !!session && modelState.catalog.providers.some(provider=>provider.connected && provider.id===session.model?.provider && provider.models.some(model=>model.id===session.model?.id));
+  const blockedByCatalog = !!session && session.status!=='COMPLETED' && modelState.kind==='ready' && !availableSessionModel;
+  if(providerBlocked || blockedByCatalog) return <Shell wide dirty={dirty || !!draft}><ProviderRequired modelState={modelState} model={session?.model} message={providerBlockMessage} refresh={async()=>{await refreshModels();setProviderBlocked(false);setProviderBlockMessage('');await load();}} /></Shell>;
   if(!session) return <Shell>{error ? <div className="empty-state"><CircleAlert size={28} /><p role="alert">{error}</p><button className="button" onClick={()=>load()}><RotateCcw size={16} /> 다시 시도</button></div> : <Loading text="면접 공간을 준비하고 있습니다" />}</Shell>;
   if(session.status==='COMPLETED' && session.report) return <Shell><InterviewReport session={session} /></Shell>;
 
@@ -161,4 +170,25 @@ export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnl
       {lastQuestion && <p className="room-footnote">정답을 맞히기보다, 판단의 근거를 설명하는 연습입니다.</p>}
     </>}
   </Shell>;
+}
+
+function ProviderRequired({modelState,model,message,refresh}:{modelState:ReturnType<typeof useServerModels>['state'];model:SessionView['model'];message:string;refresh:()=>Promise<void>}) {
+  const available=modelState.kind==='ready' ? modelState.catalog.providers.some(provider=>provider.connected && provider.models.length>0) : modelState.kind==='hosted';
+  const canManage=modelState.kind==='ready' && modelState.catalog.canManage;
+  function openSettings() {
+    const settings=document.getElementById('server-model-connections');
+    if(settings instanceof HTMLDetailsElement) settings.open=true;
+    settings?.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  return <div className="empty-state provider-required" role="alert">
+    <CircleAlert size={30} />
+    <h1>{available ? '이 면접에 선택한 모델을 사용할 수 없어요.' : '면접 모델 연결이 필요해요.'}</h1>
+    <p>{available ? `${modelLabel(model)} 연결 상태를 확인한 뒤 다시 접속해 주세요.` : canManage ? '연결된 모델 제공자가 없어 면접을 열 수 없습니다. 위의 서버 모델 연결에서 제공자를 연결한 뒤 다시 확인해 주세요.' : '연결된 모델 제공자가 없어 면접을 열 수 없습니다. 서버 관리자에게 면접 모델 연결을 요청해 주세요.'}</p>
+    {message && <p className="muted">{message}</p>}
+    <div className="provider-required-actions">
+      {canManage && <button className="button button-primary" type="button" onClick={openSettings}>서버 모델 연결 열기</button>}
+      <button className="button" type="button" onClick={()=>void refresh()}>연결 상태 다시 확인</button>
+      <a className="button" href="/history">내 면접 기록</a>
+    </div>
+  </div>;
 }

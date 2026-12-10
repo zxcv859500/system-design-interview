@@ -36,7 +36,10 @@ class InterviewService:
         return result
 
     async def get(self, id, user):
-        return await self.jobs.advance_job(self.find(id, user))
+        session = self.find(id, user)
+        if session["status"] != "COMPLETED":
+            await self.models.select(user, session.get("model") or LEGACY_MODEL)
+        return await self.jobs.advance_job(session)
 
     def find(self, id, user):
         session = self.store.find_session(id, user["id"])
@@ -66,7 +69,7 @@ class InterviewService:
 
     async def update(self, id, user, mutation):
         previous = self.find(id, user)
-        if mutation["action"] in ("answer", "phase", "finish", "retry"):
+        if mutation["action"] in ("answer", "phase", "phase_review", "substep", "implemented_review", "finish", "retry"):
             await self.models.select(user, previous.get("model") or LEGACY_MODEL)
         timestamp = self.clock()
         next_session = mutate_session(previous, mutation, timestamp)

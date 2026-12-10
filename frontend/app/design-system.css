@@ -213,6 +213,12 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
 .state-evaluation_failed { background: #fff0ef; color: #b42318; }
 .empty-state { border-color: var(--line); border-radius: 14px; background: #fff; }
 .empty-icon { background: var(--wash); color: var(--teal); }
+.provider-required { max-width: 760px; min-height: 330px; justify-content: center; margin: 38px auto; padding: 48px 28px; }
+.provider-required>svg { color: #b54708; }
+.provider-required h1 { font-size: 24px; letter-spacing: -.6px; }
+.provider-required>p { max-width: 560px; line-height: 1.8; }
+.provider-required-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 9px; }
+.provider-required-actions .button { margin-top: 3px; }
 
 .room-topline { gap: 13px; margin-top: 20px; }
 .room-id { color: var(--muted); font-size: 12px; }

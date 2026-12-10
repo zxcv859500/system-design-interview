@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Check, ChevronDown, LoaderCircle, RotateCcw, Settings2, Unplug } from 'lucide-react';
 import type { ModelCatalog, ModelConnection, ModelProvider, ModelSelection } from '@/lib/types';
 import { ApiError, api } from '@/lib/api-client';
+import { useServerAuth } from './server-auth';
 
 type CatalogState = {kind:'loading'|'hosted'|'error';catalog:null;error?:string} | {kind:'ready';catalog:ModelCatalog};
 type ModelsContextValue = {state:CatalogState;refreshing:boolean;refresh:()=>Promise<void>};
@@ -86,10 +87,13 @@ function ProviderConnection({provider,canManage,refresh}:{provider:ModelConnecti
 }
 
 export default function ServerModels({children}:{children:ReactNode}) {
+  const {state:auth}=useServerAuth();
+  const authenticated=auth.kind==='hosted' || auth.kind==='ready' && !!auth.session.user;
   const [state,setState]=useState<CatalogState>({kind:'loading',catalog:null});
   const [refreshing,setRefreshing]=useState(false);
   const sequence=useRef(0);
   const refresh=useCallback(async()=>{
+    if(!authenticated) {setRefreshing(false);setState({kind:'loading',catalog:null});return;}
     const request=++sequence.current;
     setRefreshing(true);
     setState(previous=>previous.kind==='ready' ? previous : {kind:'loading',catalog:null});
@@ -101,12 +105,12 @@ export default function ServerModels({children}:{children:ReactNode}) {
       if(error instanceof ApiError && error.status===404) setState({kind:'hosted',catalog:null});
       else setState({kind:'error',catalog:null,error:'서버의 모델 목록을 불러오지 못했습니다. 연결 상태를 확인해 주세요.'});
     } finally {if(request===sequence.current) setRefreshing(false);}
-  },[]);
-  useEffect(()=>{void refresh();return()=>{sequence.current++;};},[refresh]);
+  },[authenticated]);
+  useEffect(()=>{if(!authenticated) {sequence.current++;setState({kind:'loading',catalog:null});return;} void refresh();return()=>{sequence.current++;};},[authenticated,refresh]);
   const count=state.kind==='ready' ? state.catalog.providers.filter(provider=>provider.connected).length : 0;
 
   return <ModelsContext.Provider value={{state,refreshing,refresh}}>
-    {state.kind!=='hosted' && <details id="server-model-connections" className="server-model-connections">
+    {authenticated && state.kind!=='hosted' && <details id="server-model-connections" className="server-model-connections">
       <summary><Settings2 size={17} /><span>서버 모델 연결</span><small>{state.kind==='loading' ? '확인 중' : state.kind==='ready' ? `${count}개 제공자 연결됨` : '확인 필요'}</small><ChevronDown size={16} /></summary>
       <div className="server-model-content">
         <div className="server-model-intro"><p>{state.kind==='ready' && !state.catalog.canManage ? '서버에 연결된 모델을 면접에서 선택할 수 있습니다. 연결 변경은 서버 컴퓨터의 관리자가 진행합니다.' : '제공자 연결은 서버에서 관리합니다. Claude·Gemini·OpenRouter API 모델은 사용자에게 제공하며, ChatGPT 플랜은 관리자 본인이 사용합니다.'}</p><button className="button button-small" type="button" disabled={refreshing} onClick={()=>void refresh()}><RotateCcw size={14} /> 목록 새로고침</button></div>
