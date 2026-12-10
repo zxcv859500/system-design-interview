@@ -8,3 +8,4 @@ class PromptAssets(TypedDict):
     evaluator: str
     rubric: tuple[str, ...]
     compaction: str
+    drawing: str

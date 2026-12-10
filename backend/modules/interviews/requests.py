@@ -45,6 +45,7 @@ def _load_prompt_assets(directory_name: str) -> PromptAssets:
         evaluator=_read_prompt_text(directory / "evaluator.md"),
         rubric=tuple(rubric),
         compaction=_read_prompt_text(directory / "compaction.md"),
+        drawing=_read_prompt_text(_PROMPT_ROOT / "drawing.md"),
     )
 
 

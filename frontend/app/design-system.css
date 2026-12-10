@@ -245,19 +245,14 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
 .workspace-tabs { border-color: var(--line); }
 .workspace-tabs button { min-height: 44px; color: var(--muted); font-size: 11px; }
 .workspace-tabs button.active { border-color: var(--teal); color: var(--teal-dark); }
-.canvas-toolbar { border-color: var(--line); }
-.canvas-toolbar button { border-color: var(--line); border-radius: 7px; background: #fff; color: #52606d; }
-.canvas-toolbar button:hover { border-color: #a8d5cd; background: var(--wash); color: var(--teal-dark); }
-.flow-canvas { background: #f8fafb; }
-.react-flow__edge-path { stroke: #8bbcb4; }
-.react-flow__edge.selected .react-flow__edge-path { stroke: var(--teal); }
-.react-flow__handle { background: var(--teal) !important; }
-.design-node { border-color: #d6e3e1; border-radius: 9px; color: var(--ink); box-shadow: 0 3px 10px rgba(33,43,54,.05); }
-.design-node.selected { border-color: var(--teal); box-shadow: 0 0 0 2px #c8e9e4; }
-.design-node-title { color: var(--ink); }
-.design-node-title svg { color: var(--teal); }
-.design-node>p { color: var(--muted); }
-.node-properties, .document-editor { background: #fff; }
+.excalidraw-board { height: 540px; min-height: 500px; width: 100%; overflow: hidden; background: #fff; border-top: 1px solid var(--line); }
+.excalidraw-board .excalidraw { height: 100%; width: 100%; font-family: inherit; }
+.sketch-loading { display: flex; align-items: center; justify-content: center; gap: 10px; height: 100%; color: var(--muted); font-size: 13px; }
+.canvas-error { display: flex; align-items: center; gap: 7px; padding: 9px 13px; margin: 0; background: #fff8f7; font-size: 11px; }
+.diagram-editor>.canvas-help { padding: 10px 12px; border-top: 1px solid var(--line); background: #fff; color: var(--muted); font-size: 10px; line-height: 1.7; }
+@media (max-width: 800px) { .excalidraw-board { height: 500px; min-height: 460px; } }
+@media (max-width: 600px) { .excalidraw-board { height: 430px; min-height: 400px; } }
+.document-editor { background: #fff; }
 .document-editor textarea { border-color: var(--line); border-radius: 8px; color: var(--ink); background: #fff; }
 .document-editor p, .document-editor>label { color: var(--muted); }
 .conversation-pane .pane-heading .conversation-live { color: var(--teal-dark); }

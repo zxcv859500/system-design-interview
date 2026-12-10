@@ -5,7 +5,7 @@ from copy import deepcopy
 from hashlib import sha256
 
 from .session import PHASES, PREVIOUS_PROMPT_VERSION, PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION
-from .validation import js_stringify, utf16_len
+from .validation import js_stringify, parse_json, utf16_len
 
 COMPACTION_TRIGGER_CHARS = 24_000
 # Provider context windows are optional; UTF-16 units remain the portable size estimate.
@@ -63,6 +63,68 @@ def _revisions(session: dict, ids: set) -> list[dict]:
     if len(selected) != len(ids) or len({revision["id"] for revision in selected}) != len(ids):
         raise ValueError("Missing or duplicate context revision")
     return selected
+
+
+def _drawing_summary(serialized: str) -> dict:
+    """Keep the sketchbook's architecture and labels without sending renderer state."""
+    try:
+        scene = parse_json(serialized)
+    except (ValueError, RecursionError):
+        return {"error": "drawing_unavailable"}
+    elements = scene.get("elements") if type(scene) is dict else None
+    if type(elements) is not list:
+        return {"error": "drawing_unavailable"}
+
+    labels: dict[str, str] = {}
+    for element in elements:
+        if (type(element) is not dict or element.get("isDeleted") is True
+                or element.get("type") != "text" or type(element.get("text")) is not str):
+            continue
+        container = element.get("containerId")
+        if isinstance(container, str) and container:
+            labels[container] = element["text"][:500]
+
+    summary = []
+    truncated = False
+    for element in elements:
+        if type(element) is not dict or element.get("isDeleted") is True:
+            continue
+        element_type = element.get("type")
+        if not isinstance(element_type, str) or element_type not in {
+            "rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "image", "frame", "embeddable",
+        }:
+            continue
+        if element_type == "text" and isinstance(element.get("containerId"), str):
+            continue
+        if len(summary) >= 120:
+            truncated = True
+            break
+        record = {"id": element.get("id"), "type": element_type}
+        label = labels.get(element.get("id")) if isinstance(element.get("id"), str) else None
+        text = element.get("text")
+        if isinstance(label, str) and label.strip():
+            record["label"] = label[:160]
+        elif isinstance(text, str) and text.strip():
+            record["text"] = text[:160]
+        if element_type == "arrow":
+            for direction in ("start", "end"):
+                binding = element.get(f"{direction}Binding")
+                target = binding.get("elementId") if type(binding) is dict else None
+                if isinstance(target, str):
+                    record[direction] = labels.get(target, target)
+            if "start" not in record or "end" not in record:
+                record["unbound"] = True
+        summary.append(record)
+    return {"elements": summary, "truncated": truncated}
+
+
+def _context_revisions(revisions: list[dict]) -> list[dict]:
+    result = deepcopy(revisions)
+    for revision in result:
+        document = revision.get("document")
+        if type(document) is dict and isinstance(document.get("drawing"), str):
+            document["drawing"] = _drawing_summary(document["drawing"])
+    return result
 
 
 def _deduplicate_revisions(revisions: list[dict], current_revision: int | None) -> list[dict]:
@@ -159,6 +221,7 @@ def context_records(session: dict, *, use_memory: bool = True) -> dict:
     revisions = _revisions(session, ids)
     if session.get("promptVersion") in (PREVIOUS_PROMPT_VERSION, V3_PROMPT_VERSION, V4_PROMPT_VERSION, PROMPT_VERSION):
         revisions = _deduplicate_revisions(revisions, current)
+    revisions = _context_revisions(revisions)
     if evaluating and any(revision["id"] > current for revision in revisions):
         raise ValueError("Evaluation revision is newer than frozen design")
     records = {

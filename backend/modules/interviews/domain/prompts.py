@@ -77,6 +77,9 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
         instructions += "\n이번 요청은 후보자가 현재 기능/NFR을 앞선 단계나 기존 설계에서 이미 구현했다고 표시하고 그 결과의 평가를 요청한 것입니다. 입력의 existingImplementationSources.previousPhase가 가리키는 대화와 sketchbookAtCurrentPhaseEntryRevision 스케치북, 현재 설계를 함께 검토하세요. 버튼을 눌렀다는 사실이나 '이미 구현했다'는 주장만으로 완료 판정을 내리지 말고, 실제 요청 흐름과 상태·저장·응답 근거가 있는지 판단하세요. 어느 단계의 대화와 스케치북에서 근거를 찾았는지 밝히고, 근거가 충분하면 잘된 설계를 평가하며 부족하면 빠진 경로와 구체적인 보완 방법을 설명하세요. 다음 기능/NFR 질문은 만들지 마세요."
     if not legacy_prompt:
         instructions += "\nrevision의 equivalentRevisions에 나열된 버전은 문서 전체가 같은 저장본입니다. 각 ID의 발언 시점은 유지하고 설계 내용은 동일하게 취급하세요."
+    records = context_records(session)
+    if any(isinstance(revision["document"].get("drawing"), dict) for revision in records["revisions"]):
+        instructions += "\n\n" + prompt_assets["drawing"]
     compaction = job.get("contextPlan") if not evaluating else None
     if compaction:
         instructions += "\n\n" + prompt_assets["compaction"]
@@ -91,7 +94,7 @@ def build_response_request(session: dict, *, problem: dict | None, private_probl
         "reasoning": {"effort": "high" if evaluating else "medium"},
         "max_output_tokens": 6000 if evaluating or compaction or phase_review else 2200,
         "instructions": instructions,
-        "input": [{"role": "user", "content": [{"type": "input_text", "text": js_stringify(context_records(session))}]}],
+        "input": [{"role": "user", "content": [{"type": "input_text", "text": js_stringify(records)}]}],
     }
     if evaluating:
         request["text"] = {"format": {"type": "json_schema", "name": "interview_report", "strict": True, "schema": REPORT_SCHEMA}}

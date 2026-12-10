@@ -73,6 +73,34 @@ def _contains(text: str, quote: str) -> bool:
     return False
 
 
+def _drawing_text(document: dict, element_id: str | None = None) -> str | None:
+    raw = document.get("drawing")
+    if not isinstance(raw, str):
+        return None
+    try:
+        scene = parse_json(raw)
+    except (ValueError, RecursionError):
+        return None
+    elements = scene.get("elements") if type(scene) is dict else None
+    if type(elements) is not list:
+        return None
+    texts: dict[str, str] = {}
+    for element in elements:
+        if type(element) is not dict or element.get("isDeleted") is True or type(element.get("text")) is not str:
+            continue
+        identifier = element.get("id")
+        container = element.get("containerId")
+        if isinstance(identifier, str) and element_id == identifier:
+            return element["text"]
+        if isinstance(container, str):
+            texts[container] = element["text"]
+        elif isinstance(identifier, str):
+            texts[identifier] = element["text"]
+    if element_id is not None:
+        return texts.get(element_id)
+    return "\n".join(texts.values())
+
+
 def _valid_evidence(evidence: dict, session: dict) -> bool:
     frozen = session["frozenRevision"]
     if frozen is None:
@@ -87,13 +115,14 @@ def _valid_evidence(evidence: dict, session: dict) -> bool:
         return False
     document = revision["document"]
     if evidence["elementId"] is None:
-        return any(_contains(document[key], evidence["quote"]) for key in ("notes", "api", "data"))
+        return (any(_contains(document[key], evidence["quote"]) for key in ("notes", "api", "data"))
+                or _contains(_drawing_text(document) or "", evidence["quote"]))
     node = next((item for item in document["nodes"] if item["id"] == evidence["elementId"]), None)
     if node is not None:
         return any(_contains(node["data"][key], evidence["quote"]) for key in ("label", "description"))
     edge = next((item for item in document["edges"] if item["id"] == evidence["elementId"]), None)
     if edge is None:
-        return False
+        return _contains(_drawing_text(document, evidence["elementId"]) or "", evidence["quote"])
     label = edge.get("label", "")
     return _contains(label, evidence["quote"]) or not js_trim(label) and evidence["quote"] in (edge["source"], edge["target"])
 

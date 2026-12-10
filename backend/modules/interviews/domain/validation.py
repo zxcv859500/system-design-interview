@@ -32,8 +32,19 @@ def validate_create(value: Any) -> dict:
     return result
 
 def validate_workspace(value: Any) -> dict:
-    value = validate_object(value, {"notes", "api", "data", "nodes", "edges"})
+    value = validate_object(value, {"notes", "api", "data", "nodes", "edges"}, {"drawing"})
     result = {key: validate_string(value[key], 12_000) for key in ("notes", "api", "data")}
+    if "drawing" in value:
+        drawing = validate_string(value["drawing"], 120_000)
+        try:
+            scene = parse_json(drawing)
+        except (ValueError, RecursionError):
+            invalid()
+        if (type(scene) is not dict or type(scene.get("elements")) is not list
+                or len(scene["elements"]) > 500 or any(type(element) is not dict for element in scene["elements"])
+                or type(scene.get("files", {})) is not dict or len(scene.get("files", {})) > 10):
+            invalid()
+        result["drawing"] = drawing
     nodes, edges = [], []
     for node in validate_list(value["nodes"], 40):
         node = validate_object(node, {"id", "position", "data"}, {"type"})
