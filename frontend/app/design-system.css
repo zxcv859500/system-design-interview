@@ -230,16 +230,11 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
 .interview-phases li.done { border-color: #9ed4c9; color: #438b7f; }
 .interview-phases li>span:first-child { color: inherit; }
 .interview-phases small { background: var(--wash); color: var(--teal-dark); }
-.interview-workspace { grid-template-columns: minmax(230px,.78fr) minmax(0,1.55fr) minmax(320px,1.08fr); gap: 14px; }
-.requirements-pane, .workspace-pane, .conversation-pane { border-color: var(--line); border-radius: 12px; box-shadow: 0 1px 3px rgba(33,43,54,.025); }
+.interview-workspace { grid-template-columns: minmax(0,1.7fr) minmax(320px,1fr); gap: 14px; }
+.workspace-pane, .conversation-pane { border-color: var(--line); border-radius: 12px; box-shadow: 0 1px 3px rgba(33,43,54,.025); }
 .pane-heading { min-height: 56px; padding: 13px 15px; border-color: var(--line); }
 .pane-heading h2 { color: var(--ink); font-size: 13px; font-weight: 700; }
 .pane-heading>span { color: var(--muted); }
-.prompt-text { padding: 16px; color: #52606d; font-size: 13px; line-height: 1.8; }
-.scope-details { margin: 0 15px; border-color: var(--line); }
-.scope-details summary { color: var(--ink); font-size: 12px; }
-.scope-details li { color: var(--muted); font-size: 12px; line-height: 1.65; }
-.scope-details li:before { background: var(--teal); }
 .room-guidance { border: 1px solid #d8ece7; background: #f2faf8; color: #526c68; font-size: 11px; }
 .save-clean { color: #478477; }
 .save-dirty { color: #9a6700; }
@@ -380,7 +375,6 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
 @media (max-width: 1100px) {
   .header-inner { gap: 28px; }
   .interview-workspace { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
-  .requirements-pane { grid-column: 1 / -1; }
   .problem-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .detail-layout { grid-template-columns: minmax(0,1fr) 330px; gap: 32px; }
 }
@@ -397,7 +391,6 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
   .problem-detail { max-width: none; }
   .start-panel { position: static; }
   .interview-workspace { grid-template-columns: 1fr; }
-  .requirements-pane { grid-column: auto; }
   .assessment-grid { grid-template-columns: 1fr; }
   .report-overview { grid-template-columns: 200px minmax(0,1fr); }
   .room-bottom { flex-direction: column; }
