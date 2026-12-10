@@ -1,5 +1,5 @@
-이번 응답은 message와 summary를 가진 지정 JSON 객체로만 작성하세요.
-message에는 평소와 같은 한국어 면접관 응답과 핵심 질문 하나를 작성하세요.
+이번 응답은 요청에 적용된 JSON Schema가 지정한 response 필드와 summary만 가진 객체로 작성하세요.
+일반 면접 요청이면 message에 핵심 질문 하나를 작성하고, phaseReview 요청이면 feedback 필드에 단계 피드백만 작성하세요. phaseReview에서는 다음 단계 질문을 만들지 마세요.
 summary에는 서버의 contextPlan.throughTurnId까지의 오래된 기록만 압축하세요.
 contextPlan.throughTurnCount는 전체 원본 기록의 앞에서부터 센 개수입니다. 이미 압축된 memory가 있으면
 그 내용을 이어받고, 현재 제공된 turns 중 throughTurnId까지를 병합하세요. 그 뒤의 최근 발언,

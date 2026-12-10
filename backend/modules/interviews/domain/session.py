@@ -18,7 +18,7 @@ PROMPT_VERSION = "interview-ko-v4"
 MAX_DURATION_MS = 60 * 60 * 1_000
 MAX_ANSWERS = 30
 MAX_REVISIONS = 100
-MAX_MODEL_CALLS = 40
+MAX_MODEL_CALLS = 42
 EVALUATION_CALL_RESERVE = 3
 MAX_MUTATIONS = 500
 
@@ -101,7 +101,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
     if operation_count >= MAX_MUTATIONS or not completing and operation_count >= MAX_MUTATIONS - EVALUATION_CALL_RESERVE:
         raise DomainError(429, "이 면접의 변경 요청 한도에 도달했습니다. 면접을 종료해 주세요.")
     elapsed = elapsed_at(session, now)
-    if elapsed >= MAX_DURATION_MS and action not in ("finish", "retry"):
+    if elapsed >= MAX_DURATION_MS and action not in ("finish", "retry", "phase_review"):
         raise DomainError(409, "60분의 면접 시간이 끝났습니다. 면접을 종료해 주세요.")
     next_session = deepcopy(session)
     next_session["elapsedMs"] = elapsed
@@ -121,20 +121,22 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
         if job["kind"] == "evaluation":
             next_session.pop("contextMemory", None)
         next_session["job"] = queued_job(job["kind"], now, job["revision"], job["phase"])
+        if job.get("reviewPhase") is not None:
+            next_session["job"]["reviewPhase"] = job["reviewPhase"]
         next_session["status"] = "EVALUATING" if job["kind"] == "evaluation" else "ACTIVE"
         next_session["activeSince"] = None
     else:
         if next_session["status"] != "ACTIVE":
             raise DomainError(409, "진행 중인 면접이 아닙니다.")
-        if action in ("answer", "phase") and next_session["job"] is not None:
+        if action in ("answer", "phase", "phase_review") and next_session["job"] is not None:
             raise DomainError(409, "AI 작업이 진행 중이거나 재시도가 필요합니다.")
         if action == "answer":
             if sum(turn["role"] == "user" for turn in next_session["turns"]) >= MAX_ANSWERS:
                 raise DomainError(409, "답변 30개를 모두 사용했습니다. 면접을 종료해 주세요.")
             _require_call_budget(next_session, "interview")
-        if action == "phase":
-            if next_session["phase"] >= len(PHASES) - 1:
-                raise DomainError(409, "이미 마지막 면접 단계입니다.")
+        if action == "phase" and next_session["phase"] >= len(PHASES) - 1:
+            raise DomainError(409, "이미 마지막 면접 단계입니다.")
+        if action in ("phase", "phase_review"):
             _require_call_budget(next_session, "interview")
         _save_document(next_session, value.get("document"), now)
         revision = next_session["revisions"][-1]["id"]
@@ -145,6 +147,10 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
         elif action == "phase":
             next_session["phase"] += 1
             next_session["job"] = queued_job("interview", now, revision, next_session["phase"])
+            next_session["activeSince"] = None
+        elif action == "phase_review":
+            next_session["job"] = queued_job("interview", now, revision, next_session["phase"])
+            next_session["job"]["reviewPhase"] = next_session["phase"]
             next_session["activeSince"] = None
         elif action == "finish":
             next_session["frozenRevision"] = revision

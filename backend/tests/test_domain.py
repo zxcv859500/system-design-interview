@@ -144,12 +144,12 @@ class DomainTests(unittest.TestCase):
 
     def test_model_and_operation_budgets_reserve_evaluation(self):
         session = fresh()
-        session["usage"]["calls"] = 37
+        session["usage"]["calls"] = 39
         self.rejects(429, mutate_session, session, operation(session, "answer", text="추가 질문"), START + 1_000)
         finished = mutate_session(session, operation(session, "finish"), START + 1_000)
         finished["status"] = "EVALUATION_FAILED"
         finished["job"]["status"] = "failed"
-        finished["usage"]["calls"] = 40
+        finished["usage"]["calls"] = 42
         self.rejects(429, mutate_session, finished, operation(finished, "retry"), START + 2_000)
         session = fresh()
         session["operations"] = {f"old-{index}": {"hash": "old"} for index in range(497)}

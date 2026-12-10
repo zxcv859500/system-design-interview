@@ -29,6 +29,18 @@ SUMMARY_SCHEMA = {
     "required": list(SUMMARY_FIELDS),
     "additionalProperties": False,
 }
+PHASE_REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {"feedback": {"type": "string", "maxLength": 8_000}},
+    "required": ["feedback"],
+    "additionalProperties": False,
+}
+PHASE_REVIEW_COMPACTION_SCHEMA = {
+    "type": "object",
+    "properties": {"feedback": {"type": "string", "maxLength": 8_000}, "summary": SUMMARY_SCHEMA},
+    "required": ["feedback", "summary"],
+    "additionalProperties": False,
+}
 COMPACTION_SCHEMA = {
     "type": "object",
     "properties": {"message": {"type": "string"}, "summary": SUMMARY_SCHEMA},

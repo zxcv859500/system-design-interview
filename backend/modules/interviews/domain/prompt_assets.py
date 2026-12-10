@@ -4,6 +4,7 @@ from typing import TypedDict
 
 class PromptAssets(TypedDict):
     interviewer: str
+    phase_review: str
     evaluator: str
     rubric: tuple[str, ...]
     compaction: str

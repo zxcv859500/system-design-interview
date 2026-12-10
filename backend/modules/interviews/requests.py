@@ -40,6 +40,7 @@ def _load_prompt_assets(directory_name: str) -> PromptAssets:
         raise RuntimeError(f"Invalid rubric asset for {directory_name}")
     return PromptAssets(
         interviewer=_read_prompt_text(directory / "interviewer.md"),
+        phase_review=_read_prompt_text(directory / "phase-review.md"),
         evaluator=_read_prompt_text(directory / "evaluator.md"),
         rubric=tuple(rubric),
         compaction=_read_prompt_text(directory / "compaction.md"),

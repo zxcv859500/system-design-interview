@@ -43,7 +43,7 @@ def consume(session: dict, result: dict, now: int | float | None = None) -> None
     timestamp = _now(now)
     if result["status"] in ("queued", "in_progress"):
         job.update(responseId=result["id"], status="running", leaseUntil=0,
-                   partial="" if job.get("contextPlan") else result["text"])
+                   partial="" if job.get("contextPlan") or job.get("reviewPhase") is not None else result["text"])
         return
     session["usage"]["inputTokens"] += result["usage"]["inputTokens"]
     session["usage"]["outputTokens"] += result["usage"]["outputTokens"]
@@ -60,6 +60,34 @@ def consume(session: dict, result: dict, now: int | float | None = None) -> None
             fail(session, "평가 근거 검증에 실패했습니다. 같은 면접 기록으로 평가를 다시 시도해 주세요.", timestamp)
     else:
         message = result["text"]
+        if job.get("reviewPhase") is not None:
+            try:
+                envelope = parse_json(message)
+                expected_fields = {"feedback", "summary"} if job.get("contextPlan") else {"feedback"}
+                if (not isinstance(envelope, dict) or set(envelope) != expected_fields
+                        or type(job["reviewPhase"]) is not int or job["reviewPhase"] != job["phase"]):
+                    raise ValueError("Invalid phase review envelope")
+                feedback = envelope["feedback"]
+                if not isinstance(feedback, str) or not js_trim(feedback) or utf16_len(js_stringify(feedback)) > 8_000:
+                    raise ValueError("Invalid phase feedback")
+            except (KeyError, TypeError, ValueError):
+                fail(session, "단계 피드백 응답 형식을 확인하지 못했습니다. 기록은 보관되어 있으니 다시 시도해 주세요.", timestamp)
+                return
+            if job.get("contextPlan"):
+                accept_compaction(session, job["contextPlan"], envelope["summary"])
+            completed_at = result.get("completedAt")
+            completed_at = timestamp if completed_at is None else completed_at
+            session["turns"].append({"id": job["id"], "role": "assistant", "kind": "phase_feedback",
+                                     "text": feedback, "at": completed_at, "revision": job["revision"],
+                                     "phase": job["phase"]})
+            session["job"] = None
+            if session["status"] == "FINISHING":
+                session["status"] = "EVALUATING"
+                session.pop("contextMemory", None)
+                session["job"] = _evaluation_job(session, timestamp)
+            else:
+                session["activeSince"] = min(timestamp, completed_at)
+            return
         if job.get("contextPlan"):
             try:
                 envelope = parse_json(message)

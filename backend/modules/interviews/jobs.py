@@ -31,6 +31,9 @@ def view(session: dict) -> dict:
             result["job"]["compacting"] = True
             # Never stream an unfinished JSON envelope or the internal memory.
             result["job"]["partial"] = ""
+        if result["job"].get("reviewPhase") is not None:
+            # Feedback is rendered only after the complete structured response validates.
+            result["job"]["partial"] = ""
     result["serverNow"] = now_ms()
     return result
 
@@ -90,7 +93,7 @@ class JobService:
                     if current_job.get("id") != job_id or current_job.get("status") == "failed":
                         await self._cleanup_response(job["responseId"])
                     return updated or session
-                if pending and ("" if job.get("contextPlan") else result["text"]) == job.get("partial"):
+                if pending and ("" if job.get("contextPlan") or job.get("reviewPhase") is not None else result["text"]) == job.get("partial"):
                     return session
                 updated = self._update_job(session_id, owner, job_id, lambda s: consume(s, result, now_ms()))
                 if not updated:
