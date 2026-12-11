@@ -1,7 +1,7 @@
 """Interview use cases; HTTP routes only validate and serialize."""
 from copy import deepcopy
 import hashlib
-from .requests import InterviewRequests
+from .requests import InterviewRequests, output_policy
 from .ports import InterviewRepository, ModelSelector, PreferenceWriter, ProblemCatalog
 from backend.modules.models.ports import ModelProvider
 from backend.modules.interviews.domain import MAX_STORED_SESSIONS, create_session, mutate_session
@@ -63,6 +63,54 @@ class InterviewService:
         if session["status"] != "COMPLETED" and session.get("job") is not None:
             await self.models.select(user, session.get("model") or LEGACY_MODEL)
         return await self.jobs.advance_poll(session)
+
+    async def stream(self, id, user):
+        """Yield candidate-safe model deltas and the validated, persisted session."""
+        session = self.find(id, user)
+        if session["status"] != "COMPLETED" and session.get("job") is not None:
+            await self.models.select(user, session.get("model") or LEGACY_MODEL)
+        session = await self.jobs.advance_job(session)
+        while session.get("job"):
+            job = session["job"]
+            if job["status"] == "failed":
+                yield "session", self.present(session)
+                return
+            response_id = job.get("responseId")
+            if not response_id:
+                refreshed = self.store.find_session(id, user["id"])
+                if refreshed is None:
+                    raise DomainError(404, "면접 기록을 찾을 수 없습니다.")
+                session = await self.jobs.advance_job(refreshed)
+                if session.get("job") == job:
+                    await asyncio.sleep(0.25)
+                continue
+
+            visible_text = not job.get("contextPlan") and job.get("reviewPhase") is None and job["kind"] != "evaluation"
+            stream_response = getattr(self.provider, "stream_response", None)
+            if stream_response is None:
+                raise DomainError(503, "현재 연결된 모델은 실시간 응답을 지원하지 않습니다. 모델 제공자 업데이트를 확인해 주세요.")
+            received_result = False
+            async for item in stream_response(response_id, output_policy(session)):
+                if item.get("type") == "snapshot" and visible_text:
+                    yield "snapshot", {"text": item.get("text", "")}
+                elif item.get("type") == "delta" and visible_text:
+                    yield "delta", {"text": item.get("text", "")}
+                elif item.get("type") == "result":
+                    received_result = True
+                    break
+
+            if not received_result:
+                raise DomainError(503, "모델 응답 스트림 연결이 끊겼습니다. 화면을 새로고침해 이어서 확인해 주세요.")
+            state = self.store.find_poll_session(id, user["id"])
+            if state is None:
+                raise DomainError(404, "면접 기록을 찾을 수 없습니다.")
+            await self.jobs.advance_poll(state)
+            session = self.store.find_session(id, user["id"])
+            if session is None:
+                raise DomainError(404, "면접 기록을 찾을 수 없습니다.")
+            if session.get("job") and session["job"].get("id") != job["id"]:
+                session = await self.jobs.advance_job(session)
+        yield "session", self.present(session)
 
     def find(self, id, user):
         session = self.store.find_session(id, user["id"])

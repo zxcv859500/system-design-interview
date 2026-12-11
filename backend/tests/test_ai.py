@@ -199,6 +199,23 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             ("POST", "/responses"), ("GET", "/responses/resp_local_test"),
             ("POST", "/responses/resp_local_test/cancel"), ("DELETE", "/responses/resp_local_test")]])
 
+    async def test_subscribes_to_bridge_sse_then_loads_the_validated_terminal_response(self):
+        calls = []
+        def handler(request):
+            calls.append(request.url.path)
+            if request.url.path.endswith("/events"):
+                body = 'event: snapshot\ndata: {"text":"초기"}\n\n'
+                body += 'event: delta\ndata: {"text":" 질문"}\n\n'
+                body += 'event: complete\ndata: {"status":"completed"}\n\n'
+                return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+            return httpx.Response(200, json=reply("초기 질문", completed_at=123, usage={"input_tokens": 1, "output_tokens": 2}))
+        provider = self.provider(handler)
+        events = [item async for item in provider.stream_response("resp_local_test", INTERVIEW_POLICY)]
+        self.assertEqual(events[:2], [{"type": "snapshot", "text": "초기"}, {"type": "delta", "text": " 질문"}])
+        self.assertEqual(events[-1]["type"], "result")
+        self.assertEqual(events[-1]["result"]["text"], "초기 질문")
+        self.assertEqual(calls, ["/__local-ai/v1/responses/resp_local_test/events", "/__local-ai/v1/responses/resp_local_test"])
+
     async def test_rejects_external_or_modified_base_urls_and_empty_secret(self):
         for base in ("https://api.openai.com/v1", "http://localhost:5173/__local-ai/v1", "http://[::1]:5173/__local-ai/v1",
                      BASE + "/", BASE + "?q=1", BASE + "#x", "http://user@127.0.0.1:5173/__local-ai/v1", "http://127.0.0.1:5173/other", None):

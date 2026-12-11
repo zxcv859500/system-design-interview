@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Clock3, FileCode2, FileText, Flag, LoaderCircle, MessageSquare, Network, Pause, RotateCcw, Save, Send, ShieldCheck } from 'lucide-react';
-import { PROMPT_VERSION, emptyWorkspace, isIterativePhase, phaseNamesForPrompt, substepNameForPhase, workspaceTabForPhase, type Mutation, type SessionPoll, type SessionView, type Workspace } from '@/lib/types';
+import { PROMPT_VERSION, emptyWorkspace, isIterativePhase, phaseNamesForPrompt, substepNameForPhase, workspaceTabForPhase, type Mutation, type SessionView, type Workspace } from '@/lib/types';
 import { randomBrowserId } from '@/lib/browser-id';
 import DiagramEditor from './diagram-editor';
 import InterviewReport from './report';
@@ -75,30 +75,44 @@ export default function InterviewRoom({id,reportOnly=false}:{id:string;reportOnl
       else setError('면접을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
     }
   },[id,accept]);
-  const refreshStatus=useCallback(async()=>{
-    try {
-      const incoming=await api<SessionPoll>(`/api/interviews/${id}/poll`);
-      const current=latest.current;
-      if(!current || !incoming.job || incoming.status==='COMPLETED') await load(true);
-      else accept({...current,...incoming});
-    } catch(e) {
-      if(e instanceof ApiError && e.status===401) setAuth(true);
-      else if(e instanceof ApiError && e.status===404) setMissing(true);
-      else if(e instanceof ApiError && /PROVIDER_AUTH_REQUIRED|MODEL_UNAVAILABLE|연결된 모델이 없습니다/.test(e.message)) {setProviderBlocked(true);setProviderBlockMessage(e.message);setError('');}
-      else setPollError(true);
-    }
-  },[id,accept,load]);
   useEffect(()=>{if(authenticated) void Promise.resolve().then(()=>load());},[load,authenticated]);
   useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
   const generating=session?.job?.status==='queued'||session?.job?.status==='running';
   useEffect(()=>{
     if(!generating && session?.status!=='FINISHING' && session?.status!=='EVALUATING') return;
-    let stopped=false, timer:ReturnType<typeof setTimeout>;
-    const poll=async()=>{await refreshStatus(); if(!stopped) timer=setTimeout(poll,2000);};
-    timer=setTimeout(poll,2000);
-    return()=>{stopped=true;clearTimeout(timer);};
-  },[generating,session?.status,refreshStatus]);
-  useEffect(()=>{chatEnd.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[session?.turns.length,generating]);
+    const stream=new EventSource(`/api/interviews/${id}/events`);
+    let finished=false,checkedConnection=false;
+    const updatePartial=(text:string,append:boolean)=>{
+      const current=latest.current;
+      if(!current?.job) return;
+      const next={...current,job:{...current.job,partial:append ? (current.job.partial||'')+text : text}};
+      latest.current=next;setSession(next);setPollError(false);checkedConnection=false;
+    };
+    stream.addEventListener('snapshot',event=>{
+      const data=JSON.parse((event as MessageEvent<string>).data) as {text?:string};
+      updatePartial(data.text||'',false);
+    });
+    stream.addEventListener('delta',event=>{
+      const data=JSON.parse((event as MessageEvent<string>).data) as {text?:string};
+      if(data.text) updatePartial(data.text,true);
+    });
+    stream.addEventListener('session',event=>{
+      const incoming=JSON.parse((event as MessageEvent<string>).data) as SessionView;
+      finished=true;accept(incoming);stream.close();
+    });
+    stream.addEventListener('error',event=>{
+      if(!(event instanceof MessageEvent)) return;
+      const data=JSON.parse(event.data) as {message?:string};
+      finished=true;stream.close();setPollError(false);
+      if(data.message && /PROVIDER_AUTH_REQUIRED|MODEL_UNAVAILABLE|연결된 모델이 없습니다/.test(data.message)) {
+        setProviderBlocked(true);setProviderBlockMessage(data.message);
+      } else if(data.message) setError(data.message);
+      void load(true);
+    });
+    stream.onerror=()=>{if(!finished) {setPollError(true);if(!checkedConnection) {checkedConnection=true;void load(true);}}};
+    return()=>{finished=true;stream.close();};
+  },[id,generating,session?.status,accept,load]);
+  useEffect(()=>{chatEnd.current?.scrollIntoView({behavior:generating?'auto':'smooth',block:'nearest'});},[session?.turns.length,generating,session?.job?.partial]);
   useEffect(()=>{
     if(!dirty && !draft) return;
     const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();};

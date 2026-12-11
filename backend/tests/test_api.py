@@ -40,6 +40,14 @@ class FakeProvider:
         self.retrievals.append((response_id, kind))
         return self.next_result or {"id": response_id, "status": "in_progress", "text": "질문 작성 중", "completedAt": None, "usage": {"inputTokens": 0, "outputTokens": 0}}
 
+    async def stream_response(self, response_id, output_limit):
+        yield {"type": "snapshot", "text": ""}
+        yield {"type": "delta", "text": "질문을 "}
+        yield {"type": "delta", "text": "만들었습니다."}
+        self.next_result = self.next_result or {"id": response_id, "status": "completed", "text": "질문을 만들었습니다.",
+                                                "completedAt": 1000, "usage": {"inputTokens": 10, "outputTokens": 20}}
+        yield {"type": "result", "result": self.next_result}
+
     async def cancel_response(self, response_id):
         self.cancelled.append(response_id)
 
@@ -214,6 +222,21 @@ class ApiTests(unittest.TestCase):
         self.assertIn("resp_fixture_2", self.provider.cancelled)
         self.assertIn("resp_fixture_2", self.provider.deleted)
         self.assertEqual(self.call("GET", f"/api/interviews/{id}").status_code, 404)
+
+    def test_interview_event_stream_relays_answer_deltas_and_finishes_with_the_saved_session(self):
+        created, _ = self.create()
+        id = created.json()["id"]
+        answer = {"action": "answer", "version": 0, "requestId": str(uuid4()), "text": "읽기 비율과 일일 요청 수를 확인하겠습니다."}
+        self.assertEqual(self.call("POST", f"/api/interviews/{id}", json=answer).status_code, 200)
+        streamed = self.call("GET", f"/api/interviews/{id}/events")
+        self.assertEqual(streamed.status_code, 200)
+        self.assertTrue(streamed.headers["content-type"].startswith("text/event-stream"))
+        self.assertIn('event: delta\ndata: {"text":"질문을 "}', streamed.text)
+        self.assertIn('event: delta\ndata: {"text":"만들었습니다."}', streamed.text)
+        self.assertIn("event: session", streamed.text)
+        saved = self.store.find_session(id, self.owner)
+        self.assertEqual(saved["turns"][-1]["text"], "질문을 만들었습니다.")
+        self.assertIsNone(saved["job"])
 
     def test_evaluation_reserve_rejects_an_oversized_history_before_committing_or_inference(self):
         created, _ = self.create()

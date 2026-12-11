@@ -61,6 +61,28 @@ async function fixture(accessToken = async () => oauth, modelFetch?: (options?: 
       req.end(body);
     });
   }
+  function callEvents(path: string) {
+    let connected!: (status:number) => void;
+    const opened = new Promise<number>(resolve => { connected = resolve; });
+    const completed = new Promise<{ status:number; events:{event:string;data:any}[] }>((resolve, reject) => {
+      const req = httpRequest({ host: '127.0.0.1', port, path, method: 'GET', headers: { Authorization: `Bearer ${secret}`, Accept: 'text/event-stream' } }, res => {
+        connected(res.statusCode!); let buffer = ''; const events: {event:string;data:any}[] = [];
+        res.setEncoding('utf8');
+        res.on('data', chunk => {
+          buffer += chunk;
+          while (buffer.includes('\n\n')) {
+            const index = buffer.indexOf('\n\n'), frame = buffer.slice(0, index); buffer = buffer.slice(index + 2);
+            const event = frame.split('\n').find(line => line.startsWith('event:'))?.slice(6).trim();
+            const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
+            if (event && data) events.push({ event, data: JSON.parse(data) });
+          }
+        });
+        res.on('end', () => resolve({ status: res.statusCode!, events }));
+      });
+      req.on('error', reject); req.end();
+    });
+    return { opened, completed };
+  }
   async function terminal(id: string) {
     for (let attempt = 0; attempt < 50; attempt++) {
       const response = await call(`${prefix}/${id}`, 'GET', undefined);
@@ -69,7 +91,7 @@ async function fixture(accessToken = async () => oauth, modelFetch?: (options?: 
     }
     throw new Error('Mock response did not complete');
   }
-  return { bridge, directory, server, port, call, terminal, async close() {
+  return { bridge, directory, server, port, call, callEvents, terminal, async close() {
     await bridge.close();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await rm(directory, { recursive: true, force: true });
@@ -106,6 +128,34 @@ test('SIWC transformation strips unsupported fields; split UTF-8 and multiline S
     assert.equal(saved.includes(oauth), false);
     assert.equal(saved.includes(validRequest.instructions), false);
     assert.equal(JSON.parse(saved).status, 'completed');
+  } finally { await f.close(); }
+});
+
+test('local bridge relays token deltas to SSE subscribers and replays the current text snapshot', async t => {
+  let release: (() => void) | undefined;
+  const encoder = new TextEncoder();
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(event('response.output_text.delta', { delta: '먼저' })));
+      release = () => {
+        controller.enqueue(encoder.encode(event('response.output_text.delta', { delta: ' 바로' })));
+        controller.enqueue(encoder.encode(complete('먼저 바로')));
+        controller.close();
+      };
+    },
+  }), { headers: { 'Content-Type': 'text/event-stream' } }));
+  const f = await fixture();
+  try {
+    const accepted = await f.call();
+    while (!release) await new Promise(resolve => setImmediate(resolve));
+    const stream = f.callEvents(`${prefix}/${accepted.data.id}/events`);
+    assert.equal(await stream.opened, 200);
+    release();
+    const result = await stream.completed;
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.events.map(item => item.event), ['snapshot', 'delta', 'complete']);
+    assert.equal(result.events[0].data.text, '먼저');
+    assert.equal(result.events[1].data.text, ' 바로');
   } finally { await f.close(); }
 });
 

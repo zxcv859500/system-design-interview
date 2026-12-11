@@ -218,7 +218,11 @@ export async function createPlanBridge({ auth, secret, directory, fetchImpl = fe
     if (!ID.test(id)) throw new BridgeError(404, 'LOCAL_RESPONSE_NOT_FOUND');
     return join(root, `${id}.json`);
   };
-  const newJob = raw => ({ raw, deleted: false, controller: new AbortController(), writes: Promise.resolve() });
+  const newJob = raw => ({ raw, deleted: false, controller: new AbortController(), writes: Promise.resolve(), listeners: new Set() });
+
+  function publish(job, event, value = {}) {
+    for (const listener of job.listeners) listener(event, value);
+  }
 
   function persist(job) {
     const snapshot = JSON.stringify(job.raw);
@@ -242,6 +246,7 @@ export async function createPlanBridge({ auth, secret, directory, fetchImpl = fe
     job.raw.completed_at = Date.now() / 1_000;
     job.raw.error = code ? errorBody(safeCode(code)) : null;
     if (status !== 'completed') job.controller.abort();
+    publish(job, 'complete', { status });
     return persist(job);
   }
 
@@ -308,6 +313,7 @@ export async function createPlanBridge({ auth, secret, directory, fetchImpl = fe
         const type = event.type || item.event;
         if (type === 'response.output_text.delta' && typeof event.delta === 'string') {
           setText(job, (outputText(job.raw.output) || '') + event.delta);
+          publish(job, 'delta', { text: event.delta });
         } else if (['response.completed', 'response.failed', 'response.incomplete', 'error'].includes(type)) {
           const result = event.response || {};
           const text = outputText(result.output);
@@ -392,11 +398,29 @@ export async function createPlanBridge({ auth, secret, directory, fetchImpl = fe
         } else {
           const rest = path.startsWith(`${PREFIX}/`) ? path.slice(PREFIX.length + 1) : '';
           const [id, suffix, extra] = rest.split('/');
-          if (!ID.test(id || '') || extra !== undefined || (suffix !== undefined && suffix !== 'cancel')) throw new BridgeError(404, 'LOCAL_RESPONSE_NOT_FOUND');
-          if ((suffix === 'cancel' && req.method !== 'POST') || (suffix === undefined && !['GET', 'DELETE'].includes(req.method))) throw new BridgeError(405, 'LOCAL_METHOD_NOT_ALLOWED');
+          if (!ID.test(id || '') || extra !== undefined || (suffix !== undefined && !['cancel', 'events'].includes(suffix))) throw new BridgeError(404, 'LOCAL_RESPONSE_NOT_FOUND');
+          if ((suffix === 'cancel' && req.method !== 'POST') || (suffix === 'events' && req.method !== 'GET')
+              || (suffix === undefined && !['GET', 'DELETE'].includes(req.method))) throw new BridgeError(405, 'LOCAL_METHOD_NOT_ALLOWED');
           const job = await getJob(id);
           if (!job) throw new BridgeError(404, 'LOCAL_RESPONSE_NOT_FOUND');
-          if (req.method === 'DELETE') {
+          if (suffix === 'events') {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-store',
+              Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+            const listener = (event, value) => {
+              if (res.writableEnded) return;
+              res.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+              if (event === 'complete') res.end();
+            };
+            // Register before sending the snapshot so no upstream delta can be missed.
+            job.listeners.add(listener);
+            listener('snapshot', { text: outputText(job.raw.output) || '' });
+            if (!PENDING.has(job.raw.status)) listener('complete', { status: job.raw.status });
+            const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': keep-alive\n\n'); }, 10_000);
+            const cleanup = () => { clearInterval(heartbeat); job.listeners.delete(listener); };
+            res.once('close', cleanup);
+            res.once('finish', cleanup);
+          } else if (req.method === 'DELETE') {
+            publish(job, 'complete', { status: 'cancelled' });
             job.deleted = true; job.controller.abort();
             await job.writes.catch(() => {});
             await unlink(filename(id)).catch(error => { if (error.code !== 'ENOENT') throw error; });

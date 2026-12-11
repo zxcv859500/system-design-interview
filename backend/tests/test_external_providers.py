@@ -59,6 +59,28 @@ def answer(provider="anthropic", text="캐시 장애 시 어떻게 대응하시�
             "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 30, "thoughtsTokenCount": 15}}
 
 
+def stream_answer(provider="anthropic", text="캐시 장애 시 어떻게 대응하시겠어요?"):
+    if provider == "anthropic":
+        events = [
+            {"type": "message_start", "message": {"usage": {"input_tokens": 100, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 20}}},
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 30}},
+            {"type": "message_stop"},
+        ]
+        body = "".join(f"data: {json.dumps(item)}\n\n" for item in events)
+    elif provider == "openrouter":
+        events = [
+            {"choices": [{"delta": {"content": text}, "finish_reason": None}]},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 100, "completion_tokens": 30}},
+        ]
+        body = "".join(f"data: {json.dumps(item)}\n\n" for item in events) + "data: [DONE]\n\n"
+    else:
+        item = {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 30, "thoughtsTokenCount": 15}}
+        body = f"data: {json.dumps(item)}\n\n"
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+
 def selected(provider="anthropic"):
     state = session()
     state["model"] = {"provider": provider, "id": {"anthropic": "claude-test", "gemini": "gemini-test", "openrouter": "vendor/model-test:free"}[provider]}
@@ -76,7 +98,7 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
             provider = {"api.anthropic.com": "anthropic", "generativelanguage.googleapis.com": "gemini", "openrouter.ai": "openrouter"}[request.url.host]
             if request.url.path == "/api/v1/key":
                 return httpx.Response(200, json={"data": {"label": KEY_R, "limit_remaining": 0}})
-            return httpx.Response(200, json=models(provider) if request.method == "GET" else answer(provider))
+            return httpx.Response(200, json=models(provider)) if request.method == "GET" else stream_answer(provider)
         self.ai = MultiProvider(self.gpt, Path(self.temp.name) / "providers", transport=httpx.MockTransport(handler))
         self.addAsyncCleanup(self.ai.aclose)
 
@@ -179,7 +201,7 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("UNTRUSTED_CANDIDATE_MARKER", payload["messages"][0]["content"])
                 self.assertEqual(request.headers["x-api-key"], key)
             elif provider == "gemini":
-                self.assertIn("gemini-test:generateContent", request.url.path)
+                self.assertIn("gemini-test:streamGenerateContent", request.url.path)
                 self.assertNotIn("UNTRUSTED_CANDIDATE_MARKER", json.dumps(payload["systemInstruction"]))
                 self.assertIn("UNTRUSTED_CANDIDATE_MARKER", json.dumps(payload["contents"]))
                 self.assertEqual(request.headers["x-goog-api-key"], key)
@@ -191,7 +213,7 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(payload["provider"], {"require_parameters": True, "allow_fallbacks": False})
                 self.assertNotIn("tools", payload)
                 self.assertNotIn("models", payload)
-                self.assertFalse(payload["stream"])
+                self.assertTrue(payload["stream"])
                 self.assertEqual(request.headers["authorization"], f"Bearer {key}")
             stored = (self.ai.job_directory / f"{result['id']}.json").read_text()
             self.assertNotIn(key, stored)
@@ -199,6 +221,30 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(stored)["output_limit"], {"max_chars": 12_000, "json_encoded": True})
             self.assertNotIn("kind", json.loads(stored))
             self.gpt.submit_response.assert_not_called()
+
+    async def test_external_provider_stream_replays_snapshot_and_delivers_live_deltas(self):
+        await self.ai.connect("anthropic", KEY_A)
+        started, release = asyncio.Event(), asyncio.Event()
+        async def handler(request):
+            if request.method == "GET":
+                return httpx.Response(200, json=models("anthropic"))
+            started.set()
+            await release.wait()
+            return stream_answer("anthropic", "새 질문입니다.")
+        self.ai._client._transport = httpx.MockTransport(handler)
+        request = generation_request(selected())
+        pending = await self.ai.submit_response(request)
+        await started.wait()
+        stream = self.ai.stream_response(pending["id"], request.output_limit)
+        self.assertEqual(await anext(stream), {"type": "snapshot", "text": ""})
+        next_event = asyncio.create_task(anext(stream))
+        release.set()
+        self.assertEqual(await next_event, {"type": "delta", "text": "새 질문입니다."})
+        terminal = await anext(stream)
+        self.assertEqual(terminal["type"], "result")
+        self.assertEqual(terminal["result"]["status"], "completed")
+        self.assertEqual(terminal["result"]["text"], "새 질문입니다.")
+        await stream.aclose()
 
     async def test_failed_replacement_key_preserves_existing_connection_and_hides_provider_body(self):
         await self.ai.connect("anthropic", KEY_A)
@@ -233,8 +279,8 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await release.wait()
             except asyncio.CancelledError:
-                return httpx.Response(200, json=answer())
-            return httpx.Response(200, json=answer())
+                return stream_answer("anthropic")
+            return stream_answer("anthropic")
         self.ai._client._transport = httpx.MockTransport(handler)
         pending = await self.ai.submit_response(generation_request(selected()))
         await started.wait()
@@ -253,7 +299,7 @@ class ExternalProviderTests(unittest.IsolatedAsyncioTestCase):
         block = asyncio.Event()
         async def handler(_):
             await block.wait()
-            return httpx.Response(200, json=answer())
+            return stream_answer("anthropic")
         self.ai._client._transport = httpx.MockTransport(handler)
         pending = [await self.ai.submit_response(generation_request(selected())) for _ in range(3)]
         with self.assertRaises(ProviderError) as caught:

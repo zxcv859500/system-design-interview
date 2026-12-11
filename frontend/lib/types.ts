@@ -46,6 +46,5 @@ export type Session = {id:string;owner:string;problemId:string;problemVersion:st
 export type HistorySession = Pick<Session,'id'|'problemId'|'problemVersion'|'timeMode'|'status'|'phase'|'elapsedMs'|'createdAt'|'updatedAt'> & {problem?:Pick<Problem,'title'>|null};
 export type ContextStatus = {compactions:number;summarizedTurns:number;beforeChars:number;afterChars:number};
 export type SessionView = Omit<Session,'owner'|'operations'|'job'> & {job:Omit<Job,'responseId'|'leaseUntil'>|null;serverNow:number;context?:ContextStatus;model?:ModelSelection;problem?:Problem};
-export type SessionPoll = Pick<SessionView,'id'|'version'|'updatedAt'|'status'|'phase'|'elapsedMs'|'activeSince'|'job'|'serverNow'>;
 export type Mutation = {requestId:string;version:number;action:'save'|'answer'|'phase'|'phase_review'|'substep'|'implemented_review'|'finish'|'retry';document?:Workspace;text?:string};
 export const emptyWorkspace = ():Workspace => ({notes:'',api:'',data:'',nodes:[],edges:[]});

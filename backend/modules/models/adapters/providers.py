@@ -6,6 +6,7 @@ in catalogs, jobs, prompts, browser responses, or exception messages.
 from __future__ import annotations
 
 import asyncio
+import json
 from copy import deepcopy
 from dataclasses import asdict
 import json
@@ -116,19 +117,21 @@ def _schema_for_anthropic(value):
     return transformed
 
 
-def _native_request(provider: str, request: dict):
+def _native_request(provider: str, request: dict, *, streaming=False):
     text = "\n".join(part["text"] for item in request["input"] for part in item["content"] if part["type"] == "input_text")
     schema = request.get("text", {}).get("format", {}).get("schema")
     if provider == "anthropic":
         body = {"model": request["model"], "max_tokens": request["max_output_tokens"],
-                "system": request["instructions"], "messages": [{"role": "user", "content": text}]}
+                "system": request["instructions"], "messages": [{"role": "user", "content": text}], "stream": streaming}
         if schema:
             body["output_config"] = {"format": {"type": "json_schema", "schema": _schema_for_anthropic(schema)}}
         return "https://api.anthropic.com/v1/messages", body
     if provider == "openrouter":
-        body = {"model": request["model"], "max_tokens": request["max_output_tokens"], "stream": False,
+        body = {"model": request["model"], "max_tokens": request["max_output_tokens"], "stream": streaming,
                 "messages": [{"role": "system", "content": request["instructions"]}, {"role": "user", "content": text}],
                 "provider": {"require_parameters": True, "allow_fallbacks": False}}
+        if streaming:
+            body["stream_options"] = {"include_usage": True}
         if schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": request["text"]["format"].get("name", "structured_response"),
@@ -139,7 +142,35 @@ def _native_request(provider: str, request: dict):
             "generationConfig": {"maxOutputTokens": request["max_output_tokens"], "candidateCount": 1}}
     if schema:
         body["generationConfig"].update(responseMimeType="application/json", responseJsonSchema=deepcopy(schema))
-    return f"https://generativelanguage.googleapis.com/v1beta/models/{request['model']}:generateContent", body
+    method = "streamGenerateContent?alt=sse" if streaming else "generateContent"
+    return f"https://generativelanguage.googleapis.com/v1beta/models/{request['model']}:{method}", body
+
+
+async def _sse_json(response):
+    data = []
+    async for line in response.aiter_lines():
+        if not line:
+            if data:
+                value = "\n".join(data)
+                data = []
+                if value == "[DONE]":
+                    yield {"_streamDone": True}
+                else:
+                    try:
+                        yield json.loads(value)
+                    except ValueError:
+                        raise _error("PROVIDER_RESPONSE_INVALID", "제공자 스트림 응답 형식을 확인하지 못했습니다.") from None
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip())
+    if data:
+        value = "\n".join(data)
+        if value == "[DONE]":
+            yield {"_streamDone": True}
+        else:
+            try:
+                yield json.loads(value)
+            except ValueError:
+                raise _error("PROVIDER_RESPONSE_INVALID", "제공자 스트림 응답 형식을 확인하지 못했습니다.") from None
 
 
 def _native_result(provider: str, identifier: str, raw: dict, output_limit: OutputPolicy):
@@ -207,6 +238,7 @@ class MultiProvider:
         self.job_directory = self.directory / "jobs"
         _private_directory(self.job_directory)
         self._keys, self._cache, self._jobs, self._tasks = {}, {}, {}, {}
+        self._partials, self._listeners = {}, {}
         self._locks = {provider: asyncio.Lock() for provider in PROVIDERS}
         self._closed = False
         self._client = httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False,
@@ -451,16 +483,136 @@ class MultiProvider:
             pending = {"id": identifier, "status": "queued", "text": "", "completedAt": None,
                        "usage": {"inputTokens": 0, "outputTokens": 0}}
             self._jobs[identifier] = {"provider": provider, "output_limit": asdict(request.output_limit), "result": pending}
+            self._partials[identifier] = ""
+            self._listeners[identifier] = set()
             self._persist(identifier)
             task = asyncio.create_task(self._generate(identifier, provider, self._keys[provider], payload, request.output_limit))
             self._tasks[identifier] = task
             task.add_done_callback(lambda _: self._tasks.pop(identifier, None))
             return deepcopy(pending)
 
+    def _publish(self, identifier, event):
+        for listener in self._listeners.get(identifier, set()):
+            listener.put_nowait(event)
+
+    async def _stream_native(self, provider, key, payload):
+        url, body = _native_request(provider, payload, streaming=True)
+        if provider == "anthropic":
+            raw = {"content": [], "stop_reason": None, "usage": {}}
+        elif provider == "openrouter":
+            raw = {"choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": None}], "usage": {}}
+        else:
+            raw = {"candidates": [{"content": {"parts": []}, "finishReason": None}], "usageMetadata": {}}
+        completed = False
+        try:
+            async with asyncio.timeout(REQUEST_SECONDS):
+                async with self._client.stream("POST", url, headers=self._headers(provider, key), json=body) as response:
+                    if not response.is_success:
+                        raw_error = await response.aread()
+                        try:
+                            data = json.loads(raw_error)
+                        except (ValueError, TypeError):
+                            data = {}
+                        error = data.get("error") if isinstance(data, dict) else None
+                        if response.status_code in (401, 403):
+                            raise _error("PROVIDER_AUTH_REQUIRED", f"{PROVIDERS[provider]} API 키 또는 모델 권한을 서버에서 확인해 주세요.")
+                        if response.status_code in (402, 429):
+                            raise _error("PROVIDER_LIMIT_REACHED", f"{PROVIDERS[provider]} API 사용량·잔액·요청 한도를 확인해 주세요.")
+                        if response.status_code == 404:
+                            raise _error("MODEL_UNAVAILABLE", "선택한 모델을 사용할 수 없습니다. 모델 목록을 새로고침해 주세요.")
+                        code = error.get("code") if isinstance(error, dict) else None
+                        message = "요청을 처리하지 못했습니다. 모델과 연결 상태를 확인해 주세요."
+                        if isinstance(code, str) and code in {"context_length_exceeded", "invalid_request_error"}:
+                            message = "면접 자료가 제공자의 입력 제한을 넘었습니다. 설계 메모나 대화 길이를 줄여 주세요."
+                        raise _error("PROVIDER_REQUEST_FAILED", f"{PROVIDERS[provider]} {message}", response.status_code >= 500)
+                    async for event in _sse_json(response):
+                        if not isinstance(event, dict):
+                            raise _error("PROVIDER_RESPONSE_INVALID", "제공자 스트림 응답 형식을 확인하지 못했습니다.")
+                        if event.get("_streamDone") is True:
+                            if provider == "openrouter":
+                                completed = True
+                            continue
+                        if provider == "anthropic":
+                            kind = event.get("type")
+                            if kind == "message_start":
+                                raw["usage"].update((event.get("message") or {}).get("usage") or {})
+                            elif kind == "content_block_delta":
+                                delta = event.get("delta") or {}
+                                text = delta.get("text") if delta.get("type") == "text_delta" else None
+                                if isinstance(text, str) and text:
+                                    raw["content"].append({"type": "text", "text": text})
+                                    yield {"type": "delta", "text": text}
+                            elif kind == "message_delta":
+                                delta = event.get("delta") or {}
+                                raw["stop_reason"] = delta.get("stop_reason") or raw["stop_reason"]
+                                raw["usage"].update(event.get("usage") or {})
+                            elif kind == "message_stop":
+                                completed = True
+                            elif kind == "error":
+                                raise _error("PROVIDER_REQUEST_FAILED", "Claude 스트림 요청을 처리하지 못했습니다.")
+                        elif provider == "openrouter":
+                            if isinstance(event.get("error"), dict):
+                                raise _error("PROVIDER_REQUEST_FAILED", "OpenRouter 스트림 요청을 처리하지 못했습니다.")
+                            choices = event.get("choices")
+                            if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                                choice = choices[0]
+                                delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
+                                text = delta.get("content")
+                                if isinstance(text, str) and text:
+                                    raw["choices"][0]["message"]["content"] += text
+                                    yield {"type": "delta", "text": text}
+                                if delta.get("refusal"):
+                                    raw["choices"][0]["message"]["refusal"] = True
+                                if isinstance(choice.get("finish_reason"), str):
+                                    raw["choices"][0]["finish_reason"] = choice["finish_reason"]
+                            if isinstance(event.get("usage"), dict):
+                                raw["usage"].update(event["usage"])
+                            if event.get("done") is True:
+                                completed = True
+                        else:
+                            if isinstance(event.get("promptFeedback"), dict):
+                                raw["promptFeedback"] = event["promptFeedback"]
+                            candidates = event.get("candidates")
+                            if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict):
+                                candidate = candidates[0]
+                                for part in (candidate.get("content") or {}).get("parts", []):
+                                    if isinstance(part, dict) and isinstance(part.get("text"), str) and not part.get("thought"):
+                                        raw["candidates"][0]["content"]["parts"].append(part)
+                                        if part["text"]:
+                                            yield {"type": "delta", "text": part["text"]}
+                                if isinstance(candidate.get("finishReason"), str):
+                                    raw["candidates"][0]["finishReason"] = candidate["finishReason"]
+                                    completed = True
+                            if isinstance(event.get("usageMetadata"), dict):
+                                raw["usageMetadata"].update(event["usageMetadata"])
+            if not completed:
+                raise _error("PROVIDER_RESPONSE_INVALID", "제공자 스트림이 완료 신호 없이 종료되었습니다.")
+            yield {"type": "raw", "value": raw}
+        except ProviderError:
+            raise
+        except (TimeoutError, httpx.HTTPError):
+            raise _error("PROVIDER_CONNECTION_FAILED", f"{PROVIDERS[provider]} 스트림 연결이 중단되었습니다. 다시 시도해 주세요.", True) from None
+        except (ValueError, TypeError):
+            raise _error("PROVIDER_RESPONSE_INVALID", "제공자 스트림 응답 형식을 확인하지 못했습니다.") from None
+
     async def _generate(self, identifier, provider, key, payload, output_limit):
         try:
-            url, body = _native_request(provider, payload)
-            raw = await self._request(provider, key, "POST", url, body=body)
+            record = self._jobs.get(identifier)
+            if record:
+                record["result"].update(status="in_progress")
+            raw = None
+            async for item in self._stream_native(provider, key, payload):
+                if item["type"] == "delta":
+                    partial = self._partials.get(identifier, "") + item["text"]
+                    measured = js_stringify(partial) if output_limit.json_encoded else partial
+                    if utf16_len(measured) > output_limit.max_chars:
+                        raise _error("PROVIDER_RESPONSE_LIMIT", "제공자 응답이 허용 길이를 넘었습니다.")
+                    self._partials[identifier] = partial
+                    self._publish(identifier, item)
+                elif item["type"] == "raw":
+                    raw = item["value"]
+            if raw is None:
+                raise _error("PROVIDER_RESPONSE_INVALID", "제공자 스트림이 완료되지 않았습니다.")
             result = _native_result(provider, identifier, raw, output_limit)
         except asyncio.CancelledError:
             return
@@ -470,6 +622,36 @@ class MultiProvider:
         if record and record["result"]["status"] in ("queued", "in_progress"):
             record["result"] = result
             self._persist(identifier)
+        self._publish(identifier, {"type": "result", "result": deepcopy(result)})
+
+    async def stream_response(self, identifier, output_limit: OutputPolicy):
+        if not self._external(identifier):
+            async for event in self.chatgpt.stream_response(identifier, output_limit):
+                yield event
+            return
+        record = self._jobs.get(identifier)
+        if not record:
+            raise _error("RESPONSE_NOT_FOUND", "모델 응답을 찾을 수 없습니다. 저장된 답변으로 다시 시도해 주세요.")
+        if record["output_limit"] != asdict(output_limit):
+            raise _error("INVALID_RESPONSE", "모델 출력 정책을 확인하지 못했습니다.")
+        listener = asyncio.Queue()
+        self._listeners.setdefault(identifier, set()).add(listener)
+        try:
+            yield {"type": "snapshot", "text": self._partials.get(identifier, "")}
+            current = self._jobs.get(identifier)
+            if current is None:
+                raise _error("RESPONSE_NOT_FOUND", "모델 응답을 찾을 수 없습니다. 저장된 답변으로 다시 시도해 주세요.")
+            if current["result"]["status"] not in ("queued", "in_progress"):
+                yield {"type": "result", "result": deepcopy(current["result"])}
+                return
+            while True:
+                event = await listener.get()
+                if event.get("type") == "result":
+                    yield event
+                    return
+                yield event
+        finally:
+            self._listeners.get(identifier, set()).discard(listener)
 
     def _external(self, identifier):
         if isinstance(identifier, str) and identifier.startswith("resp_external_"):
@@ -501,6 +683,7 @@ class MultiProvider:
         if record and record["result"]["status"] in ("queued", "in_progress"):
             record["result"] = self._failed(identifier, "PROVIDER_CANCELLED: AI 요청이 중단되었습니다. 재시도 시 사용량이 추가로 발생할 수 있습니다.", "cancelled")
             self._persist(identifier)
+            self._publish(identifier, {"type": "result", "result": deepcopy(record["result"])})
         task = self._tasks.get(identifier)
         if task:
             task.cancel()
@@ -511,6 +694,8 @@ class MultiProvider:
             return await self.chatgpt.delete_response(identifier)
         await self.cancel_response(identifier)
         self._jobs.pop(identifier, None)
+        self._partials.pop(identifier, None)
+        self._listeners.pop(identifier, None)
         (self.job_directory / f"{identifier}.json").unlink(missing_ok=True)
 
     async def aclose(self):

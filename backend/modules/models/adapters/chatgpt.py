@@ -1,7 +1,9 @@
 """Responses-compatible transport for the loopback ChatGPT plan bridge."""
 import asyncio
+import json
 import math
 import re
+from collections.abc import AsyncIterator
 from urllib.parse import urlsplit
 
 import httpx
@@ -167,6 +169,60 @@ class Provider:
 
     async def retrieve_response(self, response_id: str, output_limit: OutputPolicy) -> dict:
         return _normalized(await self._request(_response_path(response_id)), output_limit)
+
+    async def stream_response(self, response_id: str, output_limit: OutputPolicy) -> AsyncIterator[dict]:
+        """Subscribe to the local bridge's upstream token stream, replaying a safe snapshot on reconnect."""
+        path = _response_path(response_id) + "/events"
+        deadline = asyncio.get_running_loop().time() + 10 * 60
+        while True:
+            data, event = [], ""
+            try:
+                async with asyncio.timeout(max(1, deadline - asyncio.get_running_loop().time())):
+                    async with self._client.stream(
+                        "GET", self.base_url + path,
+                        headers={"Authorization": f"Bearer {self._secret}", "Accept": "text/event-stream"},
+                    ) as response:
+                        if not response.is_success:
+                            raw = await response.aread()
+                            try:
+                                body = response.json() if raw else {}
+                            except ValueError:
+                                body = {}
+                            code = _record(_record(body).get("error")).get("code")
+                            if response.status_code == 404:
+                                raise ProviderError("RESPONSE_NOT_FOUND", "모델 응답을 찾을 수 없거나 보관 기간이 끝났습니다. 기존 면접 기록은 보존됩니다.")
+                            failure = _known_failure(code)
+                            if failure:
+                                raise ProviderError(failure[0], failure[1])
+                            raise ProviderError("PROVIDER_CONNECTION_FAILED", "모델 응답 스트림을 연결하지 못했습니다. 잠시 후 다시 연결해 주세요.")
+                        async for line in response.aiter_lines():
+                            if not line:
+                                if data:
+                                    try:
+                                        value = json.loads("\n".join(data))
+                                    except ValueError:
+                                        raise ProviderError("INVALID_RESPONSE", "모델 응답 스트림 형식을 확인하지 못했습니다.") from None
+                                    if event in ("snapshot", "delta"):
+                                        yield {"type": event, **value}
+                                    elif event == "complete":
+                                        result = await self.retrieve_response(response_id, output_limit)
+                                        yield {"type": "result", "result": result}
+                                        return
+                                data, event = [], ""
+                            elif line.startswith("event:"):
+                                event = line[6:].strip()
+                            elif line.startswith("data:"):
+                                data.append(line[5:].lstrip())
+            except ProviderError:
+                raise
+            except TimeoutError:
+                raise ProviderError("PROVIDER_TIMEOUT", "모델 응답이 10분 안에 완료되지 않았습니다. 다시 연결해 확인해 주세요.") from None
+            except (httpx.HTTPError, OSError):
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise ProviderError("PROVIDER_CONNECTION_FAILED", "모델 응답 스트림 연결이 끊겼습니다. 잠시 후 다시 확인해 주세요.") from None
+                await asyncio.sleep(0.2)
+            if asyncio.get_running_loop().time() >= deadline:
+                raise ProviderError("PROVIDER_TIMEOUT", "모델 응답이 10분 안에 완료되지 않았습니다. 다시 연결해 확인해 주세요.")
 
     async def cancel_response(self, response_id: str) -> None:
         await self._request(_response_path(response_id) + "/cancel", "POST")
