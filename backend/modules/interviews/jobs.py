@@ -38,6 +38,26 @@ def view(session: dict) -> dict:
     return result
 
 
+def poll_view(session: dict) -> dict:
+    job = session.get("job")
+    if job:
+        job_view = dict(job)
+        job_view.pop("responseId", None)
+        job_view.pop("leaseUntil", None)
+        if job_view.pop("contextPlan", None):
+            job_view["compacting"] = True
+            job_view["partial"] = ""
+        if job_view.get("reviewPhase") is not None:
+            job_view["partial"] = ""
+    else:
+        job_view = None
+    return {
+        "id": session["id"], "version": session["version"], "updatedAt": session["updatedAt"],
+        "status": session["status"], "phase": session["phase"], "elapsedMs": session["elapsedMs"],
+        "activeSince": session["activeSince"], "job": job_view, "serverNow": now_ms(),
+    }
+
+
 def _safe_error(error: Exception, fallback: str) -> str:
     return str(error) if isinstance(error, ProviderError) else fallback
 

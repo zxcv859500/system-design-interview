@@ -30,6 +30,11 @@ async def interview(id: str, user: User, service: Service):
     return response(service.present(await service.get(id, user)))
 
 
+@router.get("/{id}/poll")
+async def poll(id: str, user: User, service: Service):
+    return response(await service.poll(id, user))
+
+
 @router.post("/{id}", openapi_extra={"requestBody": {"required": True, "content": {"application/json": {
     "schema": {"type": "object", "required": ["action", "version", "requestId"]}, "examples": {"answer": {"value": {"action": "answer", "version": 0, "requestId": "399f9a71-e3eb-4adc-8e03-ef2a72fb11b5", "text": "읽기와 쓰기 비율을 확인하고 싶습니다."}}}
 }}}})

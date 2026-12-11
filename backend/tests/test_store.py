@@ -71,6 +71,20 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.insert_session(document("tomorrow", at=after)))
         self.assertTrue(self.store.insert_session(document("other-owner", "other", before)))
 
+    def test_expired_quota_days_are_pruned_with_the_day_index(self):
+        current = quota_key("local_seedy", DAY)
+        with sqlite3.connect(self.path) as connection:
+            connection.executemany(
+                "INSERT INTO daily_usage(owner_day,count,token) VALUES(?,1,NULL)",
+                [("local_seedy:2020-01-01",), ("other-owner:2020-01-01",), (current,)],
+            )
+
+        self.assertTrue(self.store.insert_session(document("quota-cleanup", at=DAY)))
+        with sqlite3.connect(self.path) as connection:
+            keys = {row[0] for row in connection.execute("SELECT owner_day FROM daily_usage")}
+            self.assertEqual(connection.execute("SELECT count FROM daily_usage WHERE owner_day=?", (current,)).fetchone()[0], 2)
+        self.assertEqual(keys, {current})
+
     def test_compare_and_swap_has_one_winner_and_enforces_storage_limit(self):
         original = document("same")
         self.store.insert_session(original)

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS daily_usage (
     count INTEGER NOT NULL DEFAULT 0,
     token TEXT
 );
+CREATE INDEX IF NOT EXISTS daily_usage_day ON daily_usage(substr(owner_day, -10));
 """
 
 
@@ -142,6 +143,10 @@ class Store:
         with self._transaction() as connection:
             if connection.execute("SELECT 1 FROM interviews WHERE id=?", (session["id"],)).fetchone():
                 return False
+            current_day = day.rsplit(":", 1)[-1]
+            connection.execute(
+                "DELETE FROM daily_usage WHERE substr(owner_day, -10) < ?", (current_day,)
+            )
             connection.execute(
                 "INSERT INTO daily_usage(owner_day,count,token) VALUES(?,0,NULL) "
                 "ON CONFLICT(owner_day) DO UPDATE SET token=NULL", (day,)

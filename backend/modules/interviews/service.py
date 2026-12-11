@@ -5,7 +5,7 @@ from .requests import InterviewRequests
 from .ports import InterviewRepository, ModelSelector, PreferenceWriter, ProblemCatalog
 from backend.modules.models.ports import ModelProvider
 from backend.modules.interviews.domain import MAX_STORED_SESSIONS, create_session, mutate_session
-from backend.modules.interviews.jobs import JobService, view
+from backend.modules.interviews.jobs import JobService, poll_view, view
 from backend.modules.models.domain import LEGACY_MODEL
 from backend.modules.interviews.domain.validation import DomainError, js_stringify, utf16_len
 
@@ -55,6 +55,9 @@ class InterviewService:
         if session["status"] != "COMPLETED":
             await self.models.select(user, session.get("model") or LEGACY_MODEL)
         return await self.jobs.advance_job(session)
+
+    async def poll(self, id, user):
+        return poll_view(await self.get(id, user))
 
     def find(self, id, user):
         session = self.store.find_session(id, user["id"])

@@ -185,6 +185,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(submitted.json()["job"]["status"], "running")
         self.assertNotIn("responseId", submitted.json()["job"])
         self.assertNotIn("leaseUntil", submitted.json()["job"])
+        poll = self.call("GET", f"/api/interviews/{id}/poll").json()
+        self.assertEqual(poll["id"], id)
+        self.assertEqual(poll["job"]["status"], "running")
+        self.assertNotIn("turns", poll)
+        self.assertNotIn("revisions", poll)
+        self.assertNotIn("responseId", poll["job"])
+        self.assertNotIn("leaseUntil", poll["job"])
         self.assertEqual(self.call("POST", f"/api/interviews/{id}", json=answer).status_code, 200)
         self.assertEqual(len(self.provider.submissions), 1)
         self.provider.next_result = {"id": "resp_fixture_1", "status": "completed", "text": "읽기 트래픽이 높다면 어떤 저장 전략을 선택하겠습니까?", "completedAt": self.now, "usage": {"inputTokens": 10, "outputTokens": 20}}
