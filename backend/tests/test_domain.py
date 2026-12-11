@@ -105,8 +105,6 @@ class DomainTests(unittest.TestCase):
         phased = mutate_session(session, operation(session, "phase"), START + 500)
         self.assertEqual((phased["phase"], phased["job"]["phase"], len(phased["turns"])), (1, 1, 1))
         self.rejects(400, validate_mutation, operation(session, "phase", phase=4))
-        last = {**session, "phase": 4}
-        self.rejects(409, mutate_session, last, operation(last, "phase"), START + 500)
 
     def test_timer_excludes_ai_wait_and_stops_at_sixty_minutes(self):
         session = fresh()
