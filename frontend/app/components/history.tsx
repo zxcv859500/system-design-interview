@@ -45,7 +45,7 @@ export default function History() {
   }
 
   return <Shell>
-    <div className="page-intro"><div className="eyebrow">YOUR PRACTICE LOG</div><h1>쌓이는 연습, 선명해지는 설계.</h1><p>진행하던 면접을 이어가고, 지난 선택을 돌아보세요.</p></div>
+    <div className="page-intro"><div className="eyebrow">YOUR PRACTICE LOG</div><h1>쌓이는 연습, 선명해지는 설계.</h1><p>진행하던 면접을 이어가고, 지난 선택을 돌아보세요. 최근 30개만 보관하며, 새 세션이 31번째가 되면 가장 오래된 기록을 삭제합니다.</p></div>
     {auth ? <AuthNotice /> : <>
       {error && <div className="notice error-notice" role="alert"><span>{error}</span><button className="button button-small" onClick={() => void load()}><RotateCcw size={15} /> 다시 불러오기</button></div>}
       {sessions?.some(session => !session.problem) && catalog.kind !== 'ready' && <ProblemCatalogStatus />}
@@ -54,7 +54,7 @@ export default function History() {
           <div className="history-icon"><FileText size={22} /></div>
           <div className="history-main">
             <div className="history-title"><h2>{title(session)}</h2><span className={`session-state state-${session.status.toLowerCase()}`}>{statusLabels[session.status]}</span></div>
-            <p>{formatDate(session.createdAt)}<span>·</span><Clock3 size={13} /> {clockText(session.elapsedMs)} 진행</p>
+            <p>{formatDate(session.createdAt)}<span>·</span><Clock3 size={13} /> {clockText(session.elapsedMs)} 진행 · {session.timeMode==='unlimited' ? '시간 무제한' : '60분 제한'}</p>
             {confirm === session.id && <div className="delete-confirm" role="alert"><p>대화, 설계와 피드백을 모두 삭제합니다. 삭제한 기록은 복구할 수 없습니다.</p><div><button className="button button-danger button-small" disabled={deleting} onClick={() => void remove(session.id)}>{deleting ? '삭제 중…' : '영구 삭제'}</button><button className="button button-small" disabled={deleting} onClick={() => setConfirm(null)}>취소</button></div></div>}
           </div>
           <div className="history-actions">

@@ -196,6 +196,15 @@ input:focus, textarea:focus { outline-color: #71c6bb; }
 .interview-model-picker>label { color: var(--ink); font-size: 12px; font-weight: 650; }
 .model-select-wrap select { min-height: 40px; border-color: var(--line); border-radius: 8px; }
 .interview-model-picker>p { color: var(--muted); font-size: 11px; }
+.time-mode-picker { display: grid; gap: 8px; margin: 18px 0 14px; padding: 0; border: 0; }
+.time-mode-picker legend { margin-bottom: 9px; color: var(--ink); font-size: 12px; font-weight: 650; }
+.time-mode-picker label { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+.time-mode-picker label.selected { border-color: var(--teal); background: #f0faf7; }
+.time-mode-picker input { margin: 3px 0 0; accent-color: var(--teal); }
+.time-mode-picker label>span { display: grid; gap: 4px; }
+.time-mode-picker strong { color: var(--ink); font-size: 12px; }
+.time-mode-picker small { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.retention-note { margin: 12px 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
 
 .page-intro { margin: 52px 0 28px; }
 .page-intro h1 { margin-top: 8px; font-size: clamp(32px,4vw,42px); font-weight: 740; }

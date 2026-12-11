@@ -4,7 +4,7 @@ import hashlib
 from .requests import InterviewRequests
 from .ports import InterviewRepository, ModelSelector, PreferenceWriter, ProblemCatalog
 from backend.modules.models.ports import ModelProvider
-from backend.modules.interviews.domain import create_session, mutate_session
+from backend.modules.interviews.domain import MAX_STORED_SESSIONS, create_session, mutate_session
 from backend.modules.interviews.jobs import JobService, view
 from backend.modules.models.domain import LEGACY_MODEL
 from backend.modules.interviews.domain.validation import DomainError, js_stringify, utf16_len
@@ -27,8 +27,15 @@ class InterviewService:
         self.problems, self.requests = problems, requests
         self.jobs = JobService(store, provider, requests)
 
-    def list(self, user):
+    async def list(self, user):
+        await self.prune_history(user["id"])
         return self.store.list_sessions(user["id"])
+
+    async def prune_history(self, owner):
+        for removed in self.store.prune_sessions(owner, MAX_STORED_SESSIONS):
+            response_id = (removed.get("job") or {}).get("responseId")
+            if response_id:
+                await self.cleanup_response(response_id)
 
     def present(self, session):
         result = view(session)
@@ -52,18 +59,24 @@ class InterviewService:
         existing = self.store.find_session(id, user["id"])
         if existing:
             chosen = existing.get("model") or LEGACY_MODEL
-            if existing["problemId"] != data["problemId"] or "model" in data and any(data["model"][k] != chosen[k] for k in ("provider", "id")):
-                raise DomainError(409, "같은 요청 ID의 문제나 모델을 변경할 수 없습니다.")
+            if (existing["problemId"] != data["problemId"]
+                    or existing.get("timeMode", "timed") != data.get("timeMode", "timed")
+                    or "model" in data and any(data["model"][k] != chosen[k] for k in ("provider", "id"))):
+                raise DomainError(409, "같은 요청 ID의 문제, 모델 또는 시간 모드를 변경할 수 없습니다.")
             return existing, False
         problem = self.problems.require_problem(data["problemId"])
         selection = await self.models.select(user, data.get("model"))
-        session = create_session(id, user["id"], problem, self.clock(), model=selection)
+        session = create_session(id, user["id"], problem, self.clock(), model=selection, time_mode=data.get("timeMode", "timed"))
         inserted = self.store.insert_session(session)
+        if inserted:
+            await self.prune_history(user["id"])
         stored = self.store.find_session(id, user["id"])
         if stored is None:
             raise DomainError(429, "오늘의 면접 시작 한도 10회에 도달했습니다. UTC 자정에 초기화됩니다.")
-        if stored["problemId"] != data["problemId"] or any((stored.get("model") or LEGACY_MODEL)[k] != selection[k] for k in ("provider", "id")):
-            raise DomainError(409, "같은 요청 ID의 문제나 모델을 변경할 수 없습니다.")
+        if (stored["problemId"] != data["problemId"]
+                or stored.get("timeMode", "timed") != data.get("timeMode", "timed")
+                or any((stored.get("model") or LEGACY_MODEL)[k] != selection[k] for k in ("provider", "id"))):
+            raise DomainError(409, "같은 요청 ID의 문제, 모델 또는 시간 모드를 변경할 수 없습니다.")
         self.auth.set_preference(user["id"], {key: selection[key] for key in ("provider", "id")})
         return stored, inserted
 
@@ -84,8 +97,11 @@ class InterviewService:
         self.store.remove_session(id, user["id"])
         response_id = (session.get("job") or {}).get("responseId")
         if response_id:
-            for cleanup in (self.provider.cancel_response, self.provider.delete_response):
-                try:
-                    await cleanup(response_id)
-                except Exception:
-                    pass
+            await self.cleanup_response(response_id)
+
+    async def cleanup_response(self, response_id):
+        for cleanup in (self.provider.cancel_response, self.provider.delete_response):
+            try:
+                await cleanup(response_id)
+            except Exception:
+                pass

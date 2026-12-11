@@ -13,12 +13,12 @@ User = Annotated[dict, Depends(current_user)]
 
 @router.get("")
 async def interviews(user: User, service: Service):
-    return response({"sessions": [service.present(session) for session in service.list(user)]})
+    return response({"sessions": [service.present(session) for session in await service.list(user)]})
 
 
 @router.post("", openapi_extra={"requestBody": {"required": True, "content": {"application/json": {
-    "schema": {"type": "object", "required": ["problemId", "requestId"], "properties": {"problemId": {"type": "string"}, "requestId": {"type": "string", "format": "uuid"}, "model": {"type": "object", "required": ["provider", "id"]}}},
-    "example": {"problemId": "simple-url-shortener", "requestId": "e859229a-a226-42b2-8dd0-c8223764ba51", "model": {"provider": "chatgpt", "id": "gpt-6-astra"}}
+    "schema": {"type": "object", "required": ["problemId", "requestId"], "properties": {"problemId": {"type": "string"}, "requestId": {"type": "string", "format": "uuid"}, "model": {"type": "object", "required": ["provider", "id"]}, "timeMode": {"type": "string", "enum": ["timed", "unlimited"], "default": "timed"}}},
+    "example": {"problemId": "simple-url-shortener", "requestId": "e859229a-a226-42b2-8dd0-c8223764ba51", "model": {"provider": "chatgpt", "id": "gpt-6-astra"}, "timeMode": "timed"}
 }}}})
 async def create(request: Request, user: User, service: Service):
     session, inserted = await service.create(user, validate_create(await read_body(request)))

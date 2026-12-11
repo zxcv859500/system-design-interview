@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronDown, Clock3, LoaderCircle, MessageCircle, Pause, ShieldCheck } from 'lucide-react';
-import { PHASES, type ModelSelection, type SessionView } from '@/lib/types';
+import { PHASES, type InterviewTimeMode, type ModelSelection, type SessionView } from '@/lib/types';
 import { randomBrowserId } from '@/lib/browser-id';
 import { ApiError, AuthNotice, CheckList, Shell, api, levels, type Problem } from './shared';
 import { modelKey, useServerModels } from './server-models';
@@ -21,10 +21,11 @@ function ProblemDetailContent({problem}:{problem:Problem}) {
   const [busy,setBusy]=useState(false);
   const [savingPreference,setSavingPreference]=useState(false);
   const [preferenceNotice,setPreferenceNotice]=useState('');
+  const [timeMode,setTimeMode]=useState<InterviewTimeMode>('timed');
   const [error,setError]=useState('');
   const [auth,setAuth]=useState(false);
   const [selection,setSelection]=useState('');
-  const request=useRef<{id:string;model?:ModelSelection}|null>(null);
+  const request=useRef<{id:string;model?:ModelSelection;timeMode:InterviewTimeMode}|null>(null);
   const inFlight=useRef(false);
   const preferenceSequence=useRef(0);
   const options=state.kind==='ready' ? state.catalog.providers.filter(provider=>provider.connected).flatMap(provider=>
@@ -54,13 +55,13 @@ function ProblemDetailContent({problem}:{problem:Problem}) {
     if(inFlight.current || !modelReady || savingPreference) return;
     inFlight.current=true;setBusy(true);setError('');
     if(!request.current) {
-      request.current={id:randomBrowserId(),...(selected ? {model:{provider:selected.provider,id:selected.id}} : {})};
+      request.current={id:randomBrowserId(),timeMode,...(selected ? {model:{provider:selected.provider,id:selected.id}} : {})};
       if(selected) setSelection(modelKey(selected));
     }
     try {
       const pending=request.current;
       if(pending.model) await api('/api/preferences',{method:'POST',body:JSON.stringify({model:pending.model})});
-      const session=await api<SessionView>('/api/interviews',{method:'POST',body:JSON.stringify({problemId:problem.id,requestId:pending.id,...(pending.model ? {model:pending.model} : {})})});
+      const session=await api<SessionView>('/api/interviews',{method:'POST',body:JSON.stringify({problemId:problem.id,requestId:pending.id,timeMode:pending.timeMode,...(pending.model ? {model:pending.model} : {})})});
       window.location.assign(`/interviews/${session.id}`);
     } catch(error) {
       if(error instanceof ApiError && error.status===401) setAuth(true);
@@ -82,7 +83,12 @@ function ProblemDetailContent({problem}:{problem:Problem}) {
       </article>
       <aside className="start-panel">
         <div className="eyebrow">YOUR INTERVIEW</div><h2>생각을 말로 풀어볼까요?</h2>
-        <div className="start-meta"><span><Clock3 size={18} /> {problem.duration_minutes}분</span><span><MessageCircle size={18} /> 한국어</span></div>
+        <div className="start-meta"><span><Clock3 size={18} /> {timeMode==='timed' ? '60분 제한' : '시간 무제한'}</span><span><MessageCircle size={18} /> 한국어</span></div>
+        <fieldset className="time-mode-picker" disabled={busy}>
+          <legend>면접 시간 모드</legend>
+          <label className={timeMode==='timed' ? 'selected' : ''}><input type="radio" name="interview-time-mode" value="timed" checked={timeMode==='timed'} onChange={()=>{setTimeMode('timed');request.current=null;}} /><span><strong>실전 모드</strong><small>실제 면접처럼 60분 안에 진행</small></span></label>
+          <label className={timeMode==='unlimited' ? 'selected' : ''}><input type="radio" name="interview-time-mode" value="unlimited" checked={timeMode==='unlimited'} onChange={()=>{setTimeMode('unlimited');request.current=null;}} /><span><strong>시간 무제한</strong><small>시간 압박 없이 충분히 연습</small></span></label>
+        </fieldset>
         {state.kind!=='hosted' && <div className="interview-model-picker">
           <label htmlFor="interview-model">면접 모델</label>
           {state.kind==='loading' ? <p role="status">연결된 모델을 확인하고 있어요.</p>
@@ -103,6 +109,7 @@ function ProblemDetailContent({problem}:{problem:Problem}) {
         </div>}
         <ol className="phase-list">{PHASES.map((phase,index)=><li key={phase}><span>{index+1}</span>{phase}</li>)}</ol>
         <div className="start-note"><Pause size={16} /><p>면접관이 응답을 준비하는 동안 면접 시간은 멈춥니다.</p></div>
+        <p className="retention-note">면접 기록은 최근 30개까지 보관합니다. 새 세션이 31번째가 되면 가장 오래된 기록을 자동 삭제합니다.</p>
         <div className="privacy-note"><ShieldCheck size={17} /><p>답변과 설계는 선택한 모델 제공자에게 전달됩니다. 비밀키나 실제 고객 정보는 입력하지 마세요.</p></div>
         {auth ? <AuthNotice /> : <button className="button button-primary button-full" onClick={()=>void start()} disabled={busy || savingPreference || !modelReady}>{busy ? <><LoaderCircle size={18} className="spin" /> 면접 준비 중</> : <>면접 시작하기 <ArrowRight size={18} /></>}</button>}
         {error && <p className="error-text" role="alert">{error}</p>}

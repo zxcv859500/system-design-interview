@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 
 from backend.core.json import js_stringify
+from .domain.session import MAX_STORED_SESSIONS
 
 
 MAX_PAYLOAD_BYTES = 1_800_000
@@ -83,7 +84,8 @@ class Store:
     def list_sessions(self, owner: str) -> list[dict]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT payload FROM interviews WHERE owner=? ORDER BY updated_at DESC LIMIT 30", (owner,)
+                "SELECT payload FROM interviews WHERE owner=? ORDER BY updated_at DESC LIMIT ?",
+                (owner, MAX_STORED_SESSIONS),
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
@@ -108,6 +110,19 @@ class Store:
                 (session["id"], session["owner"], session["version"], session["createdAt"], session["updatedAt"], payload),
             )
             return True
+
+    def prune_sessions(self, owner: str, keep: int = MAX_STORED_SESSIONS) -> list[dict]:
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT id,payload FROM interviews WHERE owner=? ORDER BY created_at DESC,id DESC LIMIT -1 OFFSET ?",
+                (owner, keep),
+            ).fetchall()
+            removed = [json.loads(row["payload"]) for row in rows]
+            connection.executemany(
+                "DELETE FROM interviews WHERE id=? AND owner=?",
+                [(row["id"], owner) for row in rows],
+            )
+        return removed
 
     def compare_and_swap(self, previous: dict, next: dict) -> bool:
         if next["id"] != previous["id"] or next["owner"] != previous["owner"]:

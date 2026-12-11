@@ -21,6 +21,7 @@ PROMPT_VERSION = "interview-ko-v6"
 MAX_DURATION_MS = 60 * 60 * 1_000
 MAX_ANSWERS = 30
 MAX_REVISIONS = 100
+MAX_STORED_SESSIONS = 30
 MAX_MODEL_CALLS = 42
 EVALUATION_CALL_RESERVE = 3
 MAX_MUTATIONS = 500
@@ -44,20 +45,21 @@ def empty_workspace() -> dict:
 
 def elapsed_at(session: dict, now: int | float) -> int | float:
     running = 0 if session["activeSince"] is None else max(0, now - session["activeSince"])
-    return min(MAX_DURATION_MS, session["elapsedMs"] + running)
+    elapsed = session["elapsedMs"] + running
+    return elapsed if session.get("timeMode", "timed") == "unlimited" else min(MAX_DURATION_MS, elapsed)
 
 
 def _valid_time(now) -> bool:
     return type(now) in (int, float) and math.isfinite(now)
 
 
-def create_session(id: str, owner: str, problem: dict, now: int | float, *, model: dict | None = None) -> dict:
+def create_session(id: str, owner: str, problem: dict, now: int | float, *, model: dict | None = None, time_mode: str = "timed") -> dict:
     if problem is None:
         raise DomainError(404, "문제를 찾을 수 없습니다.")
-    if not id or not owner or not _valid_time(now):
+    if not id or not owner or not _valid_time(now) or time_mode not in ("timed", "unlimited"):
         raise DomainError(400, "유효한 세션 정보가 필요합니다.")
     return {
-        **({"model": deepcopy(model)} if model else {}),
+        **({"model": deepcopy(model)} if model else {}), "timeMode": time_mode,
         "id": id, "owner": owner, "problemId": problem["id"], "problemVersion": problem["version"], "promptVersion": PROMPT_VERSION,
         "version": 0, "createdAt": now, "updatedAt": now, "status": "ACTIVE", "phase": 0, "elapsedMs": 0, "activeSince": now,
         "revisions": [{"id": 0, "at": now, "document": empty_workspace()}],
@@ -119,7 +121,8 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
     if operation_count >= MAX_MUTATIONS or not completing and operation_count >= MAX_MUTATIONS - EVALUATION_CALL_RESERVE:
         raise DomainError(429, "이 면접의 변경 요청 한도에 도달했습니다. 면접을 종료해 주세요.")
     elapsed = elapsed_at(session, now)
-    if elapsed >= MAX_DURATION_MS and action not in ("finish", "retry", "phase_review", "implemented_review"):
+    time_limited = session.get("timeMode", "timed") != "unlimited"
+    if time_limited and elapsed >= MAX_DURATION_MS and action not in ("finish", "retry", "phase_review", "implemented_review"):
         raise DomainError(409, "60분의 면접 시간이 끝났습니다. 면접을 종료해 주세요.")
     next_session = deepcopy(session)
     next_session["elapsedMs"] = elapsed
@@ -131,7 +134,7 @@ def mutate_session(session: dict, mutation: dict, now: int | float) -> dict:
             raise DomainError(409, "재시도할 실패 작업이 없습니다.")
         if job["kind"] == "interview" and next_session["status"] != "ACTIVE":
             raise DomainError(409, "면접 질문을 재시도할 수 없습니다.")
-        if job["kind"] == "interview" and elapsed >= MAX_DURATION_MS and job.get("reviewPhase") is None:
+        if time_limited and job["kind"] == "interview" and elapsed >= MAX_DURATION_MS and job.get("reviewPhase") is None:
             raise DomainError(409, "면접 시간이 끝났습니다. 종료 후 평가해 주세요.")
         if job["kind"] == "evaluation" and (next_session["status"] != "EVALUATION_FAILED" or next_session["frozenRevision"] is None):
             raise DomainError(409, "평가 기록이 확정되지 않았습니다.")

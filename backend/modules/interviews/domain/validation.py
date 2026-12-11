@@ -23,10 +23,13 @@ def _request_id(value: Any) -> str:
     return value
 
 def validate_create(value: Any) -> dict:
-    value = validate_object(value, {"problemId", "requestId"}, {"model"})
+    value = validate_object(value, {"problemId", "requestId"}, {"model", "timeMode"})
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", validate_string(value["problemId"], 80, 1)):
         invalid()
-    result = {"problemId": value["problemId"], "requestId": _request_id(value["requestId"])}
+    time_mode = value.get("timeMode", "timed")
+    if time_mode not in ("timed", "unlimited"):
+        invalid()
+    result = {"problemId": value["problemId"], "requestId": _request_id(value["requestId"]), "timeMode": time_mode}
     if "model" in value:
         result["model"] = validate_model(value["model"])
     return result
