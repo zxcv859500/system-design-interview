@@ -94,6 +94,32 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(sessions[0]["id"], "session-34")
         self.assertEqual(sessions[-1]["id"], "session-5")
 
+    def test_history_summaries_omit_payload_and_backfill_legacy_rows(self):
+        session = document("history-summary")
+        session["notes"] = "x" * 250_000
+        self.assertTrue(self.store.insert_session(session))
+        with sqlite3.connect(self.path) as connection:
+            connection.execute("DELETE FROM interview_summaries WHERE id=?", (session["id"],))
+
+        summary = self.store.list_session_summaries("local_seedy")[0]
+        self.assertEqual(summary["id"], session["id"])
+        self.assertNotIn("notes", summary)
+        with sqlite3.connect(self.path) as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM interview_summaries").fetchone()[0], 1)
+
+        previous = self.store.find_session(session["id"], "local_seedy")
+        updated = deepcopy(previous)
+        updated["version"] += 1
+        updated["updatedAt"] += 1
+        updated["elapsedMs"] = 3_000
+        self.assertTrue(self.store.compare_and_swap(previous, updated))
+        self.assertEqual(self.store.list_session_summaries("local_seedy")[0]["elapsedMs"], 3_000)
+
+        self.store.remove_session(session["id"], "local_seedy")
+        self.assertEqual(self.store.list_session_summaries("local_seedy"), [])
+        with sqlite3.connect(self.path) as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM interview_summaries").fetchone()[0], 0)
+
 
 class MigrationTests(unittest.TestCase):
     def setUp(self):

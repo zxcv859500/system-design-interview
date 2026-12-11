@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS interviews (
     payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS interviews_owner_updated ON interviews(owner, updated_at);
+CREATE INDEX IF NOT EXISTS interviews_owner_created ON interviews(owner, created_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS interview_summaries (
+    id TEXT PRIMARY KEY NOT NULL,
+    payload TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS daily_usage (
     owner_day TEXT PRIMARY KEY NOT NULL,
     count INTEGER NOT NULL DEFAULT 0,
@@ -40,6 +45,21 @@ def serialize(session: dict) -> str:
     if len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
         raise ValueError("Session storage limit")
     return payload
+
+
+def history_summary(session: dict) -> dict:
+    created_at = session.get("createdAt", 0)
+    return {
+        "id": session["id"],
+        "problemId": session.get("problemId", ""),
+        "problemVersion": session.get("problemVersion", ""),
+        "timeMode": session.get("timeMode", "timed"),
+        "status": session.get("status", "ACTIVE"),
+        "phase": session.get("phase", 0),
+        "elapsedMs": session.get("elapsedMs", 0),
+        "createdAt": created_at,
+        "updatedAt": session.get("updatedAt", created_at),
+    }
 
 
 class Store:
@@ -89,6 +109,33 @@ class Store:
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
+    def list_session_summaries(self, owner: str) -> list[dict]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT i.id,s.payload AS summary FROM interviews i "
+                "LEFT JOIN interview_summaries s ON s.id=i.id "
+                "WHERE i.owner=? ORDER BY i.updated_at DESC LIMIT ?",
+                (owner, MAX_STORED_SESSIONS),
+            ).fetchall()
+            result = []
+            for row in rows:
+                if row["summary"] is not None:
+                    result.append(json.loads(row["summary"]))
+                    continue
+                legacy = connection.execute(
+                    "SELECT payload FROM interviews WHERE id=? AND owner=?", (row["id"], owner)
+                ).fetchone()
+                if legacy is None:
+                    continue
+                summary = history_summary(json.loads(legacy["payload"]))
+                connection.execute(
+                    "INSERT OR IGNORE INTO interview_summaries(id,payload) "
+                    "SELECT ?,? WHERE EXISTS(SELECT 1 FROM interviews WHERE id=? AND owner=?)",
+                    (row["id"], js_stringify(summary), row["id"], owner),
+                )
+                result.append(summary)
+        return result
+
     def insert_session(self, session: dict) -> bool:
         payload = serialize(session)
         day = quota_key(session["owner"], session["createdAt"])
@@ -109,9 +156,19 @@ class Store:
                 "INSERT INTO interviews(id,owner,version,created_at,updated_at,payload) VALUES(?,?,?,?,?,?)",
                 (session["id"], session["owner"], session["version"], session["createdAt"], session["updatedAt"], payload),
             )
+            connection.execute(
+                "INSERT INTO interview_summaries(id,payload) VALUES(?,?)",
+                (session["id"], js_stringify(history_summary(session))),
+            )
             return True
 
     def prune_sessions(self, owner: str, keep: int = MAX_STORED_SESSIONS) -> list[dict]:
+        with self._connection() as connection:
+            excess = connection.execute(
+                "SELECT 1 FROM interviews WHERE owner=? LIMIT 1 OFFSET ?", (owner, keep)
+            ).fetchone()
+        if excess is None:
+            return []
         with self._transaction() as connection:
             rows = connection.execute(
                 "SELECT id,payload FROM interviews WHERE owner=? ORDER BY created_at DESC,id DESC LIMIT -1 OFFSET ?",
@@ -122,19 +179,31 @@ class Store:
                 "DELETE FROM interviews WHERE id=? AND owner=?",
                 [(row["id"], owner) for row in rows],
             )
+            connection.executemany(
+                "DELETE FROM interview_summaries WHERE id=?",
+                [(row["id"],) for row in rows],
+            )
         return removed
 
     def compare_and_swap(self, previous: dict, next: dict) -> bool:
         if next["id"] != previous["id"] or next["owner"] != previous["owner"]:
             raise ValueError("Session identity cannot change")
         payload = serialize(next)
-        with self._connection() as connection:
+        with self._transaction() as connection:
             result = connection.execute(
                 "UPDATE interviews SET version=?,updated_at=?,payload=? WHERE id=? AND owner=? AND version=?",
                 (next["version"], next["updatedAt"], payload, previous["id"], previous["owner"], previous["version"]),
             )
+            if result.rowcount == 1:
+                connection.execute(
+                    "INSERT INTO interview_summaries(id,payload) VALUES(?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+                    (next["id"], js_stringify(history_summary(next))),
+                )
             return result.rowcount == 1
 
     def remove_session(self, id: str, owner: str) -> None:
-        with self._connection() as connection:
-            connection.execute("DELETE FROM interviews WHERE id=? AND owner=?", (id, owner))
+        with self._transaction() as connection:
+            deleted = connection.execute("DELETE FROM interviews WHERE id=? AND owner=?", (id, owner))
+            if deleted.rowcount:
+                connection.execute("DELETE FROM interview_summaries WHERE id=?", (id,))

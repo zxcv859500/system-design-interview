@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Clock3, FileText, RotateCcw, Trash2 } from 'lucide-react';
-import type { SessionView } from '@/lib/types';
+import type { HistorySession } from '@/lib/types';
 import { ApiError, AuthNotice, Loading, Shell, api, clockText, formatDate, statusLabels } from './shared';
 import { ProblemCatalogStatus, useProblemCatalog } from './problem-catalog';
 import { useServerAuth } from './server-auth';
@@ -11,14 +11,14 @@ export default function History() {
   const { state: catalog } = useProblemCatalog();
   const { state: authState } = useServerAuth();
   const authenticated = authState.kind === 'hosted' || authState.kind === 'ready' && !!authState.session.user;
-  const [sessions, setSessions] = useState<SessionView[] | null>(null);
+  const [sessions, setSessions] = useState<HistorySession[] | null>(null);
   const [error, setError] = useState('');
   const [auth, setAuth] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const load = useCallback(async () => {
     setError('');
-    try { setSessions((await api<{ sessions: SessionView[] }>('/api/interviews')).sessions); setAuth(false); }
+    try { setSessions((await api<{ sessions: HistorySession[] }>('/api/interviews')).sessions); setAuth(false); }
     catch (error) {
       if (error instanceof ApiError && error.status === 401) setAuth(true);
       else setError('면접 기록을 불러오지 못했습니다.');
@@ -26,7 +26,7 @@ export default function History() {
   }, []);
   useEffect(() => { if (authenticated) void load(); }, [authenticated, load]);
 
-  function title(session: SessionView) {
+  function title(session: HistorySession) {
     const current = catalog.kind === 'ready'
       ? catalog.catalog.problems.find(problem => problem.id === session.problemId && problem.version === session.problemVersion)
       : undefined;

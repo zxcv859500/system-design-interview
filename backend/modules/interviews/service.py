@@ -29,7 +29,8 @@ class InterviewService:
 
     async def list(self, user):
         await self.prune_history(user["id"])
-        return self.store.list_sessions(user["id"])
+        problems = {}
+        return [self.present_history(session, problems) for session in self.store.list_session_summaries(user["id"])]
 
     async def prune_history(self, owner):
         for removed in self.store.prune_sessions(owner, MAX_STORED_SESSIONS):
@@ -41,6 +42,13 @@ class InterviewService:
         result = view(session)
         result["problem"] = self.problems.get_problem(session["problemId"], session["problemVersion"])
         return result
+
+    def present_history(self, session, cache):
+        key = (session["problemId"], session["problemVersion"])
+        if key not in cache:
+            cache[key] = self.problems.get_problem(*key)
+        problem = cache[key]
+        return {**session, "problem": {"title": problem["title"]} if problem else None}
 
     async def get(self, id, user):
         session = self.find(id, user)

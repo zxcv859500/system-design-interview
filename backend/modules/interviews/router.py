@@ -13,7 +13,7 @@ User = Annotated[dict, Depends(current_user)]
 
 @router.get("")
 async def interviews(user: User, service: Service):
-    return response({"sessions": [service.present(session) for session in await service.list(user)]})
+    return response({"sessions": await service.list(user)})
 
 
 @router.post("", openapi_extra={"requestBody": {"required": True, "content": {"application/json": {
