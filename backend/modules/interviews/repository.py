@@ -25,7 +25,8 @@ CREATE INDEX IF NOT EXISTS interviews_owner_updated ON interviews(owner, updated
 CREATE INDEX IF NOT EXISTS interviews_owner_created ON interviews(owner, created_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS interview_summaries (
     id TEXT PRIMARY KEY NOT NULL,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    job_payload TEXT
 );
 CREATE TABLE IF NOT EXISTS daily_usage (
     owner_day TEXT PRIMARY KEY NOT NULL,
@@ -63,6 +64,13 @@ def history_summary(session: dict) -> dict:
     }
 
 
+def poll_metadata(session: dict) -> dict:
+    return {
+        "version": session.get("version", 0), "activeSince": session.get("activeSince"),
+        "job": session.get("job"), "model": session.get("model"),
+    }
+
+
 class Store:
     def __init__(self, path: str | Path):
         self.path = Path(path).absolute()
@@ -72,6 +80,9 @@ class Store:
         with self._connection() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            summary_columns = {row[1] for row in connection.execute("PRAGMA table_info(interview_summaries)")}
+            if "job_payload" not in summary_columns:
+                connection.execute("ALTER TABLE interview_summaries ADD COLUMN job_payload TEXT")
         os.chmod(self.path, 0o600)
 
     @contextmanager
@@ -128,14 +139,56 @@ class Store:
                 ).fetchone()
                 if legacy is None:
                     continue
-                summary = history_summary(json.loads(legacy["payload"]))
+                session = json.loads(legacy["payload"])
+                summary_payload = js_stringify(history_summary(session))
+                job_payload = js_stringify(poll_metadata(session))
                 connection.execute(
-                    "INSERT OR IGNORE INTO interview_summaries(id,payload) "
-                    "SELECT ?,? WHERE EXISTS(SELECT 1 FROM interviews WHERE id=? AND owner=?)",
-                    (row["id"], js_stringify(summary), row["id"], owner),
+                    "INSERT OR IGNORE INTO interview_summaries(id,payload,job_payload) "
+                    "SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM interviews WHERE id=? AND owner=?)",
+                    (row["id"], summary_payload, job_payload, row["id"], owner),
                 )
-                result.append(summary)
+                connection.execute(
+                    "UPDATE interview_summaries SET payload=COALESCE(payload,?),job_payload=COALESCE(job_payload,?) "
+                    "WHERE id=? AND EXISTS(SELECT 1 FROM interviews WHERE id=? AND owner=?)",
+                    (summary_payload, job_payload, row["id"], row["id"], owner),
+                )
+                result.append(history_summary(session))
         return result
+
+    def find_poll_session(self, id: str, owner: str) -> dict | None:
+        query = (
+            "SELECT s.payload AS summary,s.job_payload FROM interviews i "
+            "LEFT JOIN interview_summaries s ON s.id=i.id WHERE i.id=? AND i.owner=?"
+        )
+        with self._connection() as connection:
+            row = connection.execute(query, (id, owner)).fetchone()
+            if row is None:
+                return None
+            if row["summary"] is not None and row["job_payload"] is not None:
+                return {**json.loads(row["summary"]), **json.loads(row["job_payload"]), "owner": owner}
+
+            legacy = connection.execute(
+                "SELECT payload FROM interviews WHERE id=? AND owner=?", (id, owner)
+            ).fetchone()
+            if legacy is None:
+                return None
+            session = json.loads(legacy["payload"])
+            summary_payload = js_stringify(history_summary(session))
+            poll_payload = js_stringify(poll_metadata(session))
+            connection.execute(
+                "INSERT OR IGNORE INTO interview_summaries(id,payload,job_payload) "
+                "SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM interviews WHERE id=? AND owner=?)",
+                (id, summary_payload, poll_payload, id, owner),
+            )
+            connection.execute(
+                "UPDATE interview_summaries SET payload=COALESCE(payload,?),job_payload=COALESCE(job_payload,?) "
+                "WHERE id=? AND EXISTS(SELECT 1 FROM interviews WHERE id=? AND owner=?)",
+                (summary_payload, poll_payload, id, id, owner),
+            )
+            current = connection.execute(query, (id, owner)).fetchone()
+            if current is None:
+                return None
+            return {**json.loads(current["summary"]), **json.loads(current["job_payload"]), "owner": owner}
 
     def insert_session(self, session: dict) -> bool:
         payload = serialize(session)
@@ -162,8 +215,9 @@ class Store:
                 (session["id"], session["owner"], session["version"], session["createdAt"], session["updatedAt"], payload),
             )
             connection.execute(
-                "INSERT INTO interview_summaries(id,payload) VALUES(?,?)",
-                (session["id"], js_stringify(history_summary(session))),
+                "INSERT INTO interview_summaries(id,payload,job_payload) VALUES(?,?,?)",
+                (session["id"], js_stringify(history_summary(session)),
+                 js_stringify(poll_metadata(session))),
             )
             return True
 
@@ -201,9 +255,10 @@ class Store:
             )
             if result.rowcount == 1:
                 connection.execute(
-                    "INSERT INTO interview_summaries(id,payload) VALUES(?,?) "
-                    "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-                    (next["id"], js_stringify(history_summary(next))),
+                    "INSERT INTO interview_summaries(id,payload,job_payload) VALUES(?,?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,job_payload=excluded.job_payload",
+                    (next["id"], js_stringify(history_summary(next)),
+                     js_stringify(poll_metadata(next))),
                 )
             return result.rowcount == 1
 

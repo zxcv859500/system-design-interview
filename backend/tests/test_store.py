@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from backend.core.migration import MigrationError, discover_legacy_databases, migrate_legacy_database
-from backend.modules.interviews.repository import Store, quota_key
+from backend.modules.interviews.repository import Store, history_summary, quota_key
 
 
 DAY = 1_792_713_600_000
@@ -133,6 +133,34 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.list_session_summaries("local_seedy"), [])
         with sqlite3.connect(self.path) as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM interview_summaries").fetchone()[0], 0)
+
+    def test_poll_metadata_migrates_existing_summary_table_without_loading_future_sessions(self):
+        path = Path(self.temporary.name) / "previous-schema.sqlite3"
+        session = document("old-schema")
+        session["job"] = {"id": "job-1", "kind": "interview", "status": "running", "responseId": "response-1",
+                          "createdAt": DAY, "leaseUntil": DAY + 30_000, "attempt": 1}
+        session["model"] = {"provider": "chatgpt", "id": "model-1"}
+        with sqlite3.connect(path) as connection:
+            connection.executescript("""
+                CREATE TABLE interviews (id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, version INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, payload TEXT NOT NULL);
+                CREATE TABLE interview_summaries (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL);
+            """)
+            connection.execute("INSERT INTO interviews VALUES(?,?,?,?,?,?)", (
+                session["id"], session["owner"], session["version"], session["createdAt"], session["updatedAt"], json.dumps(session),
+            ))
+            connection.execute("INSERT INTO interview_summaries VALUES(?,?)", (
+                session["id"], json.dumps(history_summary(session)),
+            ))
+
+        store = Store(path)
+        poll = store.find_poll_session(session["id"], session["owner"])
+        self.assertEqual(poll["job"]["responseId"], "response-1")
+        self.assertEqual(poll["model"]["id"], "model-1")
+        with sqlite3.connect(path) as connection:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(interview_summaries)")}
+            self.assertIn("job_payload", columns)
+            self.assertIsNotNone(connection.execute("SELECT job_payload FROM interview_summaries WHERE id=?", (session["id"],)).fetchone()[0])
 
 
 class MigrationTests(unittest.TestCase):

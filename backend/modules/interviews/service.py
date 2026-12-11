@@ -5,7 +5,7 @@ from .requests import InterviewRequests
 from .ports import InterviewRepository, ModelSelector, PreferenceWriter, ProblemCatalog
 from backend.modules.models.ports import ModelProvider
 from backend.modules.interviews.domain import MAX_STORED_SESSIONS, create_session, mutate_session
-from backend.modules.interviews.jobs import JobService, poll_view, view
+from backend.modules.interviews.jobs import JobService, view
 from backend.modules.models.domain import LEGACY_MODEL
 from backend.modules.interviews.domain.validation import DomainError, js_stringify, utf16_len
 
@@ -57,7 +57,12 @@ class InterviewService:
         return await self.jobs.advance_job(session)
 
     async def poll(self, id, user):
-        return poll_view(await self.get(id, user))
+        session = self.store.find_poll_session(id, user["id"])
+        if session is None:
+            raise DomainError(404, "면접 기록을 찾을 수 없습니다.")
+        if session["status"] != "COMPLETED" and session.get("job") is not None:
+            await self.models.select(user, session.get("model") or LEGACY_MODEL)
+        return await self.jobs.advance_poll(session)
 
     def find(self, id, user):
         session = self.store.find_session(id, user["id"])

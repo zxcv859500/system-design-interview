@@ -38,12 +38,14 @@ def view(session: dict) -> dict:
     return result
 
 
-def poll_view(session: dict) -> dict:
+def poll_view(session: dict, *, partial: str | None = None) -> dict:
     job = session.get("job")
     if job:
         job_view = dict(job)
         job_view.pop("responseId", None)
         job_view.pop("leaseUntil", None)
+        if partial is not None:
+            job_view["partial"] = partial
         if job_view.pop("contextPlan", None):
             job_view["compacting"] = True
             job_view["partial"] = ""
@@ -92,6 +94,87 @@ class JobService:
             if self.store.compare_and_swap(previous, next_session):
                 return next_session
         return self.store.find_session(session_id, owner)
+
+    async def advance_poll(self, state: dict) -> dict:
+        job = state.get("job")
+        if not job or job["status"] == "failed":
+            return poll_view(state)
+
+        session_id, owner, job_id = state["id"], state["owner"], job["id"]
+        if job["status"] == "queued" or (
+            job["status"] == "running" and not job.get("responseId")
+            and job.get("leaseUntil", 0) <= now_ms()
+        ):
+            session = self.store.find_session(session_id, owner)
+            if not session:
+                raise DomainError(404, "삭제된 면접입니다.")
+            return poll_view(await self.advance_job(session))
+        if job["status"] == "running" and not job.get("responseId"):
+            return poll_view(state)
+
+        response_id = job.get("responseId")
+        if not response_id:
+            session = self.store.find_session(session_id, owner)
+            if not session:
+                raise DomainError(404, "삭제된 면접입니다.")
+            return poll_view(await self.advance_job(session))
+
+        try:
+            result = await self.provider.retrieve_response(response_id, output_policy({"job": job}))
+        except Exception as error:
+            if now_ms() - job["createdAt"] > 10 * 60_000:
+                return await self._fail_poll(state, _safe_error(error, "AI 결과 조회에 실패했습니다."))
+            return poll_view(state)
+
+        pending = result["status"] in ("queued", "in_progress")
+        if pending:
+            if now_ms() - job["createdAt"] > 10 * 60_000:
+                return await self._fail_poll(state, "AI 처리 제한 시간 10분을 초과했습니다. 다시 시도해 주세요.")
+            partial = "" if job.get("contextPlan") or job.get("reviewPhase") is not None else result.get("text", "")
+            return poll_view(state, partial=partial)
+
+        session = self.store.find_session(session_id, owner)
+        if not session:
+            await self._cleanup_response(response_id)
+            raise DomainError(404, "삭제된 면접입니다.")
+        current_job = session.get("job") or {}
+        if current_job.get("id") != job_id or current_job.get("responseId") != response_id:
+            await self._cleanup_response(response_id)
+            current = self.store.find_poll_session(session_id, owner)
+            if not current:
+                raise DomainError(404, "삭제된 면접입니다.")
+            return poll_view(current)
+
+        updated = copy.deepcopy(session)
+        consume(updated, result, now_ms())
+        updated["version"] += 1
+        updated["updatedAt"] = now_ms()
+        if not self.store.compare_and_swap(session, updated):
+            current = self.store.find_poll_session(session_id, owner)
+            if not current:
+                await self._cleanup_response(response_id)
+                raise DomainError(404, "삭제된 면접입니다.")
+            return poll_view(current)
+
+        current_job = updated.get("job") or {}
+        if current_job.get("id") != job_id or current_job.get("status") == "failed":
+            try:
+                await self.provider.delete_response(response_id)
+            except Exception:
+                pass
+        return poll_view(updated)
+
+    async def _fail_poll(self, state: dict, error: str) -> dict:
+        job = state["job"]
+        updated = self._update_job(
+            state["id"], state["owner"], job["id"], lambda session: fail(session, error, now_ms())
+        )
+        current_job = (updated or {}).get("job") or {}
+        if current_job.get("id") != job["id"] or current_job.get("status") == "failed":
+            await self._cleanup_response(job["responseId"])
+        if not updated:
+            raise DomainError(404, "삭제된 면접입니다.")
+        return poll_view(updated)
 
     async def advance_job(self, session: dict) -> dict:
         job = session.get("job")
