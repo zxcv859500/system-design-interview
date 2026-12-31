@@ -48,8 +48,8 @@ async function legacyScene(document: Workspace): Promise<ExcalidrawInitialDataSt
     y: node.position.y,
     width: 180,
     height: 92,
-    strokeColor: '#0071e3',
-    backgroundColor: '#edf5ff',
+    strokeColor: '#168d80',
+    backgroundColor: '#eaf7f3',
     fillStyle: 'solid',
     label: { text: [node.data.label, node.data.description].filter(Boolean).join('\n'), fontSize: 16 },
   }));
