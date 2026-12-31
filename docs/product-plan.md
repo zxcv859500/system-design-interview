@@ -4,7 +4,7 @@
 
 **UX/UI 시각 보드:** [화면 와이어프레임 보기](product-plan-board.html) · [전체 보드 이미지](screenshots/product-plan-board.png) · [면접 진행 화면 이미지](screenshots/product-plan-interview-frame.png)
 
-**전체 UI 리디자인 1차안:** [화면 와이어프레임 보드](ux-redesign-wireframes.html) · [전체 보드 이미지](screenshots/ux-redesign-wireframes-v1.png) · [면접 화면](screenshots/ux-redesign-interview-v1.png) · [모바일 화면](screenshots/ux-redesign-mobile-v1.png)
+**전체 UI 리디자인 — 레퍼런스 반영 1차안:** [화면 와이어프레임 보드](ux-redesign-wireframes.html) · [전체 보드 이미지](screenshots/ux-redesign-overview-v2.png) · [문제 탐색](screenshots/ux-redesign-catalog-v2.png) · [면접 화면](screenshots/ux-redesign-interview-v2.png) · [피드백 화면](screenshots/ux-redesign-review-v2.png) · [로그인](screenshots/ux-redesign-auth-v2.png) · [모바일](screenshots/ux-redesign-mobile-v2.png)
 
 ## 제품 한눈에 보기
 
