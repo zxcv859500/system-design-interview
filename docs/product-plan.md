@@ -2,6 +2,8 @@
 
 > 저장소에 구현된 현재 제품을 사용자 흐름과 기능 단위로 정리한 기획서입니다. 향후 아이디어는 현재 동작과 구분해 적었습니다.
 
+**UX/UI 시각 보드:** [화면 와이어프레임 보기](product-plan-board.html) · [전체 보드 이미지](screenshots/product-plan-board.png) · [면접 진행 화면 이미지](screenshots/product-plan-interview-frame.png)
+
 ## 제품 한눈에 보기
 
 | 항목 | 정리 |
@@ -168,6 +170,7 @@ stateDiagram-v2
 ## 참고 문서
 
 - [면접 진행 스펙 비교](interview-flow-spec.md) — Hello Interview 공개 진행 가이드와 앱의 단계 설계 비교
+- [UX/UI 화면 와이어프레임](product-plan-board.html) — 문제 목록, 면접 시작, 면접 진행, 기록, 평가, 로그인, 모델 연결 화면
 - [아키텍처](architecture.md) — 프론트엔드, 백엔드, 저장소 및 모델 연결 구조
 - [AI 엔지니어링](ai-engineering.md) — 프롬프트, 컨텍스트 요약, 원문 근거 평가와 실패 처리
 - [프로젝트 README](../README.md) — 현재 제공 문제, 실행 방법, 계정과 모델 연결 안내
